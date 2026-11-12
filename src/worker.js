@@ -846,7 +846,7 @@ async function handleGetKanbanCases(request, url, baseUrl, nocodbToken, corsHead
   }
 
   const token = nocodbToken || staff.userToken;
-  const scope = (url.searchParams.get("scope") || "active").toLowerCase();
+  const scope = (url.searchParams.get("scope") || "all").toLowerCase();
 
   const fields = [
     "Id",
