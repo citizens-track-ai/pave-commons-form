@@ -770,6 +770,56 @@
               <button type="submit" id="submitBtn" class="btn-primary">Submit Case Entry</button>
             </div>
           </div>
+
+          <!-- Stage 8: Workflow (Staff Only) -->
+          <div class="form-stage hidden" id="stage-8" role="tabpanel" aria-labelledby="tab-stage-8">
+            <fieldset>
+              <legend>
+                8. Workflow <span class="badge badge-staff-sm">Staff Only</span>
+              </legend>
+              <p class="section-desc">
+                Internal editorial and outreach tracking fields visible only to signed-in NocoDB staff.
+              </p>
+
+              <div class="form-group">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+                  <label for="researchJournalNotes" style="margin-bottom: 0;">Research Journal</label>
+                  <button type="button" id="journalAddEntryBtn" class="btn-secondary btn-sm" title="Prepend today's timestamp and author template to research journal">
+                    + Add entry
+                  </button>
+                </div>
+                <textarea id="researchJournalNotes" name="researchJournalNotes" class="rich-textarea" rows="8"
+                  placeholder="Internal research notes, source links, and editorial observations..."></textarea>
+              </div>
+
+              <div class="form-group">
+                <label>Next Action</label>
+                <div class="checkbox-group multi-col">
+                  <label><input type="checkbox" name="nextAction" value="Invite to submit their own case"> Invite to submit their own case</label>
+                  <label><input type="checkbox" name="nextAction" value="Find contact details"> Find contact details</label>
+                  <label><input type="checkbox" name="nextAction" value="Complete case study research"> Complete case study research</label>
+                  <label><input type="checkbox" name="nextAction" value="Peer-review"> Peer-review</label>
+                  <label><input type="checkbox" name="nextAction" value="Triage assessment"> Triage assessment</label>
+                  <label><input type="checkbox" name="nextAction" value="Invited to submit"> Invited to submit</label>
+                  <label><input type="checkbox" name="nextAction" value="Await submission"> Await submission</label>
+                  <label><input type="checkbox" name="nextAction" value="PAIRS Case to Invite or Write Up"> PAIRS Case to Invite or Write Up</label>
+                  <label><input type="checkbox" name="nextAction" value="Completed: Ready to publish"> Completed: Ready to publish</label>
+                  <label><input type="checkbox" name="nextAction" value="Low priority: Come back to"> Low priority: Come back to</label>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="outreachEmail">Outreach E-mail</label>
+                <input type="email" id="outreachEmail" name="outreachEmail" placeholder="outreach@example.org">
+              </div>
+            </fieldset>
+
+            <div class="stage-actions">
+              <button type="button" class="btn-secondary btn-prev-stage" id="stage8PrevBtn" data-target="stage-7">&larr;
+                Back: Review &amp; Submit</button>
+              <button type="submit" id="stage8SubmitBtn" class="btn-primary">Submit Case Entry</button>
+            </div>
+          </div>
         </div>
       </div>
 

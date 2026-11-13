@@ -45,11 +45,13 @@ const STAGES_CONFIG = [
   { id: "stage-5", label: "Outputs", isFullOnly: true },
   { id: "stage-6", label: "Resources", isFullOnly: true },
   { id: "stage-7", label: "Review & Submit", isFullOnly: false },
+  { id: "stage-8", label: "Workflow", isFullOnly: false, isStaffOnly: true },
 ];
 
 function getActiveStages() {
   const isFull = state.submissionIntent === "full" || state.isEditMode;
-  return STAGES_CONFIG.filter((s) => !s.isFullOnly || isFull).map((s) => {
+  const isStaff = Boolean(state.staffUser);
+  return STAGES_CONFIG.filter((s) => (!s.isFullOnly || isFull) && (!s.isStaffOnly || isStaff)).map((s) => {
     if (s.id === "stage-7" && state.isEditMode) {
       return { ...s, label: "Preview / Save" };
     }
@@ -102,6 +104,12 @@ function isStageComplete(stageId) {
         return getDirtyScopes().length === 0;
       }
       return Boolean(document.getElementById("consentCheck")?.checked);
+    }
+    case "stage-8": {
+      const notes = (document.getElementById("researchJournalNotes")?.value || "").trim();
+      const nextActions = getCheckedValues("nextAction");
+      const outreach = (document.getElementById("outreachEmail")?.value || "").trim();
+      return notes.length > 0 || nextActions.length > 0 || outreach.length > 0;
     }
     default:
       return false;
@@ -212,6 +220,20 @@ function getCaseValidationErrors(isEdit = state.isEditMode) {
         fieldId: "consentCheck",
         label: "Consent & Data Protection Policy",
         message: "You must agree to the terms and data protection policy before submitting.",
+      });
+    }
+  }
+
+  // Stage 8: Workflow (Staff only, optional fields, validate email format if provided)
+  if (state.staffUser) {
+    const outreachEmail = (document.getElementById("outreachEmail")?.value || "").trim();
+    if (outreachEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(outreachEmail)) {
+      errors.push({
+        stageId: "stage-8",
+        stageName: "Stage 8 (Workflow)",
+        fieldId: "outreachEmail",
+        label: "Outreach E-mail",
+        message: "Please enter a valid Outreach E-mail address (e.g. name@example.org).",
       });
     }
   }
@@ -529,6 +551,14 @@ async function goToStage(targetStageId, options = {}) {
     stage7PrevBtn.innerHTML = isFull ? "&larr; Back: Supporting Resources" : "&larr; Back: Project Details";
   }
 
+  const stage8PrevBtn = document.getElementById("stage8PrevBtn");
+  if (stage8PrevBtn) {
+    stage8PrevBtn.dataset.target = "stage-7";
+    stage8PrevBtn.innerHTML = state.isEditMode
+      ? "&larr; Back: Preview / Save"
+      : "&larr; Back: Review &amp; Submit";
+  }
+
   if (window.PaveLivePreview && typeof window.PaveLivePreview.onStageChanged === "function") {
     window.PaveLivePreview.onStageChanged(targetStageId);
   }
@@ -607,6 +637,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initPhotoManager();
   initMethodImageManager();
   initRichTextEditors();
+  initJournalAddEntryBtn();
   initMessagesManager();
   initStaffAuthAndDrawer();
   initEditAutoSaveControls();
@@ -915,6 +946,11 @@ function updateStaffAuthUI() {
     if (locsSection) locsSection.classList.add("hidden");
     const methodImgSection = document.getElementById("staffMethodImageSection");
     if (methodImgSection) methodImgSection.classList.add("hidden");
+  }
+
+  renderStageTabs();
+  if (!state.staffUser && state.currentStageId === "stage-8") {
+    goToStage("stage-1");
   }
 }
 
@@ -1426,7 +1462,7 @@ async function checkEditMode() {
       return {
         id: m.id || null,
         title: m.title || m.Title || `${type} ${msgTypeCounters[type]}`,
-        text: m.text || m.Name || "",
+        text: m.text || m.Message || m.Messages || m.message || m.messages || m.Name || "",
         type,
       };
     });
@@ -1436,11 +1472,18 @@ async function checkEditMode() {
     bannerTitle.textContent = `Editing Case #${c.id}: "${c.projectTitle}"`;
     bannerSubtitle.textContent = `Status: ${c.workflowStatus || "Submission"}. Changes are saved automatically as you move between stages.`;
     document.getElementById("submitBtn").textContent = "Save Changes";
+    const stage8SubmitBtn = document.getElementById("stage8SubmitBtn");
+    if (stage8SubmitBtn) stage8SubmitBtn.textContent = "Save Changes";
     document.getElementById("stageNavSaveStatus")?.classList.remove("hidden");
 
     if (state.staffUser) {
       staffBadge?.classList.remove("hidden");
       openDrawerBtn?.classList.remove("hidden");
+      const rjNotes = document.getElementById("researchJournalNotes");
+      if (rjNotes) rjNotes.value = c.researchJournalNotes || "";
+      setCheckedValues("nextAction", c.nextAction);
+      const outreachInput = document.getElementById("outreachEmail");
+      if (outreachInput) outreachInput.value = c.outreachEmail || "";
       if (state.staffCanEdit && workflowRow) {
         workflowRow.classList.remove("hidden");
         if (workflowSelect) workflowSelect.value = c.workflowStatus || "Submission";
@@ -3875,6 +3918,40 @@ function initRichTextEditors() {
   });
 }
 
+function initJournalAddEntryBtn() {
+  const btn = document.getElementById("journalAddEntryBtn");
+  if (!btn) return;
+
+  btn.addEventListener("click", () => {
+    const textarea = document.getElementById("researchJournalNotes");
+    if (!textarea) return;
+
+    // Switch rich editor to Write mode if currently on Preview
+    const wrapper = textarea.closest(".rich-editor-wrapper");
+    if (wrapper) {
+      const tabWrite = wrapper.querySelector(".tab-write");
+      tabWrite?.click();
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const userId = state.staffUser?.email || state.staffUser?.displayName || state.staffUser?.id || "staff";
+    const promptHeader = `${today} (${userId}): \n\n---\n\n`;
+
+    const currentVal = textarea.value.trim();
+    if (currentVal) {
+      textarea.value = `${promptHeader}${currentVal}\n`;
+    } else {
+      textarea.value = promptHeader;
+    }
+
+    // Set cursor right below the header line so the user can start typing immediately
+    const cursorPosition = `${today} (${userId}): \n`.length;
+    textarea.focus();
+    textarea.setSelectionRange(cursorPosition, cursorPosition);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
 /* -------------------------------------------------------------
  * 6. Messages Manager (Outputs Stage: Issues, Actions, Recommendations, Quotes)
  * ------------------------------------------------------------- */
@@ -4269,6 +4346,15 @@ function buildSubmissionPayload(scopes = null) {
           return val ? [val] : [];
         })()
       : undefined,
+    researchJournalNotes: state.staffCanEdit
+      ? (document.getElementById("researchJournalNotes")?.value || "").trim()
+      : undefined,
+    nextAction: state.staffCanEdit
+      ? getCheckedValues("nextAction")
+      : undefined,
+    outreachEmail: state.staffCanEdit
+      ? (document.getElementById("outreachEmail")?.value || "").trim()
+      : undefined,
   };
 
   if (Array.isArray(scopes) && scopes.length > 0) {
@@ -4315,6 +4401,9 @@ function getScopeSnapshots() {
       workflowStatus: p.workflowStatus || "",
       curationDecision: p.curationDecision || "",
       assignedTo: p.assignedTo || [],
+      researchJournalNotes: p.researchJournalNotes || "",
+      nextAction: p.nextAction || [],
+      outreachEmail: p.outreachEmail || "",
     }),
     organisations: JSON.stringify({
       lead: p.leadOrganisations,

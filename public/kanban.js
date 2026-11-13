@@ -177,7 +177,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const token = getStaffTokenFromStorage();
   if (token) {
-    await fetchAndRenderKanbanData(token, { scope: "all" });
+    await fetchAndRenderKanbanData(token, { scope: "active" });
   } else {
     showLoginGate();
   }
@@ -277,7 +277,7 @@ function initGateFormEvents() {
 
         setStaffTokenToStorage(token);
         input.value = "";
-        await fetchAndRenderKanbanData(token, { scope: "all" });
+        await fetchAndRenderKanbanData(token, { scope: "active" });
         showToast(`Welcome, ${authData.user.displayName || authData.user.email}!`, "success");
       } catch (err) {
         if (errBox) {
@@ -304,7 +304,7 @@ function initGateFormEvents() {
 // ============================================================================
 
 async function fetchAndRenderKanbanData(token, options = {}) {
-  const scope = options.scope || "all";
+  const scope = options.scope || "active";
   state.isLoading = true;
   updateStatsBadge();
 
@@ -920,7 +920,9 @@ function initToolbarEventListeners() {
     refreshBtn.addEventListener("click", () => {
       const token = getStaffTokenFromStorage();
       if (token) {
-        fetchAndRenderKanbanData(token, { scope: "all" });
+        // If all cases were loaded, refresh all; otherwise refresh active batch
+        const scope = state.cases.length > 50 ? "all" : "active";
+        fetchAndRenderKanbanData(token, { scope });
         showToast("Refreshed case data.", "info");
       }
     });

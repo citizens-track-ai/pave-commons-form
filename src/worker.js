@@ -1678,7 +1678,7 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
         return {
           id: m.Id || m.id,
           title: m["Title"] || `${type} ${typeCounters[type]}`,
-          text: m["Name"] || "",
+          text: m["Message"] || m["Messages"] || m["Name"] || "",
           type,
         };
       });
@@ -1854,6 +1854,9 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
         comments: staff.isAuthenticated ? comments : undefined,
         revisions: staff.isAuthenticated ? revisions : undefined,
         activityWarning: staff.isAuthenticated ? activityWarning : undefined,
+        researchJournalNotes: staff.isAuthenticated ? caseRecord["Research Journal Notes"] || "" : undefined,
+        nextAction: staff.isAuthenticated ? ensureArray(caseRecord["Next Action"]) : undefined,
+        outreachEmail: staff.isAuthenticated ? caseRecord["Outreach E-mail"] || "" : undefined,
       },
     },
     200,
@@ -2364,6 +2367,27 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
     }
   }
 
+  // Staff-only workflow tab fields (editable on both new submissions and edits by staff)
+  if (isStaffEditor) {
+    if (payload.researchJournalNotes !== undefined) {
+      caseData["Research Journal Notes"] = sanitizeString(payload.researchJournalNotes, 20000) || null;
+    }
+    if (payload.nextAction !== undefined) {
+      caseData["Next Action"] = sanitizeStringArray(payload.nextAction, 15);
+    }
+    if (payload.outreachEmail !== undefined) {
+      const trimmedOutreach = sanitizeString(payload.outreachEmail, 254);
+      if (trimmedOutreach && !isValidEmail(trimmedOutreach)) {
+        return jsonResponse(
+          { error: "Please enter a valid Outreach E-mail address." },
+          400,
+          corsHeaders
+        );
+      }
+      caseData["Outreach E-mail"] = trimmedOutreach || null;
+    }
+  }
+
   let finalCaseId;
 
   if (isEditMode) {
@@ -2571,7 +2595,7 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
     const msgTypeCounters = {};
 
     for (const m of rawMessages) {
-      const text = sanitizeString(m.text || m.name, 10000);
+      const text = sanitizeString(m.text || m.name || m.message || m.Message || m.Messages, 10000);
       const type = sanitizeAllowedOption(m.type, ["Action", "Issue", "Recommendation", "Quote"]) || "Recommendation";
 
       if (text) {
@@ -2581,6 +2605,8 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
 
         const mFields = {
           "Title": title,
+          "Message": text,
+          "Messages": text,
           "Name": text,
           "Type": type,
         };

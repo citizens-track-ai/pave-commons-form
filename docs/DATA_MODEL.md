@@ -220,7 +220,7 @@ Actionable outcomes, civic recommendations, and qualitative findings distilled f
 | :--- | :--- | :--- | :--- |
 | `Id` | `ID` | Primary Key | Unique autoincrement integer identifier. |
 | `Title` | `SingleLineText` | Display Field | Message header (e.g. "Recommendation 1", "Public Concern on Data Sharing"). |
-| `Name` (Message Content) | `LongText` | Required | Full text of the recommendation, quote, or finding. |
+| `Message` | `LongText` | Required | Full text of the recommendation, quote, or finding (previously titled `Name`). |
 | `Type` | `SingleSelect` | Codelist | `Recommendation`, `Issue`, `Quote`, `Action`. |
 | `Featured (Theme)` | `MultiSelect` | Codelist | Cross-case thematic indexing: `Global`, `AI Literacy`, `Work`, `Participation`, `AI for Good`, `Governance`, `Social Media`, `Safety`, `Education`, `AI development`. |
 | `Additional Credit Line` | `SingleLineText` | Optional | Specific group, individual, or session attribution. |
