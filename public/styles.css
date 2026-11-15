@@ -1101,16 +1101,90 @@ select.input-error,
 }
 
 .messages-table .col-type {
-  width: 155px;
+  width: 140px;
+  vertical-align: top;
+  padding-top: 0.75rem;
 }
 
 .messages-table .col-title {
   width: 190px;
 }
 
+.messages-table .col-type-title {
+  width: 180px;
+  vertical-align: top;
+  padding-top: 0.75rem;
+}
+
+.messages-table .col-content {
+  vertical-align: top;
+  padding-top: 0.75rem;
+}
+
 .messages-table .col-actions {
   width: 45px;
   text-align: center;
+  vertical-align: top;
+  padding-top: 0.75rem;
+}
+
+.msg-type-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.msg-content-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.msg-title-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.15rem;
+}
+
+.msg-credit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: #64748b;
+  margin-top: 0.2rem;
+}
+
+.msg-credit-label {
+  font-weight: 500;
+  color: #64748b;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.msg-credit-input {
+  flex: 1;
+  font-size: 0.78rem;
+  padding: 0.22rem 0.45rem;
+  border: 1px dashed #cbd5e1;
+  border-radius: 4px;
+  background-color: #f8fafc;
+  color: #334155;
+  transition: all 0.15s ease;
+}
+
+.msg-credit-input:focus {
+  border: 1px solid #2563eb;
+  background-color: #ffffff;
+  outline: none;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.15);
+}
+
+.msg-credit-readonly {
+  font-size: 0.78rem;
+  color: #64748b;
+  font-style: italic;
 }
 
 .msg-type-select {
@@ -1152,32 +1226,35 @@ select.input-error,
 .msg-title-input {
   width: 100%;
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: 0.80rem;
   font-weight: 600;
-  padding: 0.42rem 0.6rem;
-  border: 1px solid #d1d5db;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid #e2e8f0;
   border-radius: 4px;
-  background: #ffffff;
-  color: #1f2937;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  background: #f8fafc;
+  color: #475569;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .msg-title-input:focus {
   border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+  background: #ffffff;
+  color: #1e293b;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
   outline: none;
 }
 
 .msg-text-input {
   width: 100%;
   font-family: inherit;
-  font-size: 0.88rem;
-  line-height: 1.45;
-  padding: 0.45rem 0.65rem;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  padding: 0.55rem 0.75rem;
   border: 1px solid #d1d5db;
   border-radius: 4px;
   resize: vertical;
   background: #ffffff;
+  color: #111827;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -1301,6 +1378,41 @@ select.input-error,
   font-size: 0.82rem;
   color: #6b7280;
   font-weight: 500;
+}
+
+.paste-split-radios {
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  margin-top: 0.25rem;
+  margin-bottom: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.paste-split-radio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  color: #374151;
+  cursor: pointer;
+}
+
+.paste-char-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+.paste-char-input-wrap input {
+  width: 90px;
+  padding: 0.35rem 0.5rem;
+  font-family: monospace;
+  font-size: 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
 }
 
 @media (max-width: 640px) {

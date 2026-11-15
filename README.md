@@ -50,10 +50,21 @@ This project provides a complete replication of the PAVE Case Book entry form (`
 
 3. Create a local environment variables file (`.dev.vars`) for Wrangler:
    ```bash
-   echo "NOCODB_API_TOKEN=your_nocodb_token_here" > .dev.vars
+   NOCODB_API_TOKEN=your_nocodb_token_here
+   SENIOR_STAFF_EMAILS=
    ```
 
-4. Run the local development server:
+4. Run test suite:
+   ```bash
+   npm test
+   ```
+
+5. Synchronize Schema with NocoDB:
+   ```bash
+   npm run update-schema
+   ```
+
+6. Run the local development server:
    ```bash
    npm run dev
    ```
@@ -61,7 +72,42 @@ This project provides a complete replication of the PAVE Case Book entry form (`
 
 ---
 
-## 5. Cloudflare Deployment Instructions
+## 5. Security Model, Permissions & Schema Synchronizer
+
+### Role-Based Access Control (RBAC)
+The worker enforces a 5-tier access control engine (`src/schema/policyEngine.js`) across all fields defined in `src/schema/caseFields.js`:
+- `PUBLIC`: Anonymous public users creating new nominations or case submissions.
+- `SUBMITTER`: Users accessing their existing case using their unique 16-character `editKey`.
+- `STAFF`: Authenticated NocoDB team members with base editor access.
+- `SENIOR_STAFF`: Authenticated staff whose email address appears in `SENIOR_STAFF_EMAILS`.
+- `SYSTEM`: Internal server/database-generated properties (`Id`, `CreatedAt`, etc.).
+
+Set `SENIOR_STAFF_EMAILS` as an environment variable in Cloudflare:
+```bash
+npx wrangler secret put SENIOR_STAFF_EMAILS
+# e.g. "tim@connectedbydata.org,director@connectedbydata.org"
+```
+
+### Interactive Schema Synchronizer Tool
+When columns are added or renamed in NocoDB, run the interactive tool to keep the application resilient and update permissions:
+
+```bash
+npm run update-schema
+```
+
+The tool will:
+- Compare the live database schema against `src/schema/caseFields.js`.
+- Automatically update column titles while preserving all permissions and validation rules.
+- Interactively prompt you to assign Read, Create, and Update permissions (`PUBLIC`, `SUBMITTER`, `STAFF`, `SENIOR_STAFF`, `SYSTEM`) and validation constraints for any new columns.
+- Update choices for single and multi-select codelists automatically.
+
+Options:
+- `npm run update-schema -- --dry-run` to preview differences without writing.
+- `npm run update-schema -- --non-interactive` (or `-y`) for automated CI runs.
+
+---
+
+## 6. Cloudflare Deployment Instructions
 
 ### Step 5.1: Authenticate with Cloudflare
 If you haven't logged in with Wrangler on this machine yet, run:

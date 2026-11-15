@@ -812,6 +812,17 @@
                 <label for="outreachEmail">Outreach E-mail</label>
                 <input type="email" id="outreachEmail" name="outreachEmail" placeholder="outreach@example.org">
               </div>
+
+              <div class="form-group workflow-edit-link-group" id="workflowEditLinkSection">
+                <label for="workflowEditUrlField">Submitter / Author Edit Link</label>
+                <p class="section-desc" style="margin-top: 0; margin-bottom: 0.5rem; font-size: 0.88rem; color: #475569;">
+                  Share this link with the project lead or submitter so they can review and edit their own case entry directly without needing a staff account. The link authenticates editing access using this case's private edit key.
+                </p>
+                <div class="edit-link-box">
+                  <input type="text" id="workflowEditUrlField" class="edit-link-input" readonly placeholder="Edit link will be available once the case is loaded or saved...">
+                  <button type="button" id="workflowCopyEditLinkBtn" class="btn-copy-link" style="white-space: nowrap;">Copy Link</button>
+                </div>
+              </div>
             </fieldset>
 
             <div class="stage-actions">
@@ -1019,26 +1030,63 @@
       <form id="pasteMessagesForm" method="dialog">
         <h3 id="pasteModalTitle">Add Entries</h3>
         <p class="modal-instruction" id="pasteModalInstruction">
-          Paste your text below with <strong>each entry on a new line</strong>. Empty lines will be automatically
-          skipped.
+          Paste your text below to generate structured message entries.
         </p>
 
-        <div class="form-group">
-          <label for="pasteMessagesType">Tag As</label>
-          <select id="pasteMessagesType">
-            <option value="Issue">Issue</option>
-            <option value="Action">Action</option>
-            <option value="Recommendation">Recommendation</option>
-            <option value="Quote">Quote</option>
-          </select>
+        <div class="form-row">
+          <div class="form-group col">
+            <label for="pasteMessagesType">Tag As</label>
+            <select id="pasteMessagesType">
+              <option value="Issue">Issue</option>
+              <option value="Action">Action</option>
+              <option value="Recommendation">Recommendation</option>
+              <option value="Quote">Quote</option>
+            </select>
+          </div>
+          <div class="form-group col">
+            <label for="pasteMessagesShortTitle">Short title</label>
+            <input type="text" id="pasteMessagesShortTitle" placeholder="e.g. Recommendation">
+          </div>
         </div>
 
         <div class="form-group">
-          <label for="pasteMessagesTextarea">Paste Newline-Separated Entries *</label>
-          <textarea id="pasteMessagesTextarea" rows="8" placeholder="Paste entries here, one per line..."></textarea>
+          <label for="pasteMessagesTextarea" id="pasteTextareaLabel">Paste Entries *</label>
+          <textarea id="pasteMessagesTextarea" rows="8" placeholder="Paste entries here..."></textarea>
           <div class="paste-counter-row">
             <small id="pastePreviewCount" class="paste-counter">0 entries detected</small>
           </div>
+        </div>
+
+        <div class="form-group">
+          <label>Split by:</label>
+          <div class="paste-split-radios">
+            <label class="paste-split-radio-label">
+              <input type="radio" name="pasteSplitMode" value="newline" checked>
+              <span>Newline</span>
+            </label>
+            <label class="paste-split-radio-label">
+              <input type="radio" name="pasteSplitMode" value="clear-line">
+              <span>Clear line</span>
+            </label>
+            <label class="paste-split-radio-label">
+              <input type="radio" name="pasteSplitMode" value="character">
+              <span>Character</span>
+            </label>
+          </div>
+          <div id="pasteClearLineHint" class="paste-clear-line-hint hidden" style="margin-top: 0.25rem; font-size: 0.82rem; color: #475569;">
+            Place a double line break after each entry.
+          </div>
+          <div id="pasteSplitCharWrapper" class="paste-char-input-wrap hidden">
+            <label for="pasteSplitCharInput" style="font-size: 0.85rem; color: #4b5563;">Character to split on:</label>
+            <input type="text" id="pasteSplitCharInput" maxlength="10" placeholder="e.g. ; or •">
+          </div>
+        </div>
+
+        <div class="form-group staff-only-paste-field hidden" id="pasteCreditLineGroup">
+          <label for="pasteMessagesCreditLine">
+            Additional credit line <span class="badge badge-staff-sm">Staff Only</span>
+          </label>
+          <input type="text" id="pasteMessagesCreditLine" placeholder="e.g. Session 2 Deliberation Group / Attributed source">
         </div>
 
         <div class="dialog-actions">

@@ -3,9 +3,12 @@
   "version": "1.0.0",
   "description": "PAVE Case Book Submission Form integrated with NocoDB",
   "main": "src/worker.js",
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node scripts/test-policy-engine.js",
+    "update-schema": "node scripts/update-case-fields.js"
   },
   "devDependencies": {
     "wrangler": "^3.80.0"

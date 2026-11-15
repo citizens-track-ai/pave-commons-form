@@ -252,14 +252,69 @@ Actionable outcomes, civic recommendations, and qualitative findings distilled f
 
 ---
 
-## 5. Security & Access Model
+## 5. Security & RBAC Access Model
 
-1. **Public Submissions & Nominations**:
-   - Anyone can submit a case via the public intake form.
-   - Upon creation, a random UUID (`EditKey`) is generated and stored with the record. The submitter receives an edit link containing `?id=N&editKey=UUID`.
-   - Edits using a valid `EditKey` are restricted: submitters can update project narratives and linked data, but **cannot** alter `Workflow: Status`, `Curation decision`, or `Assigned to`.
-2. **Staff Editing Mode**:
-   - Requires an authenticated NocoDB personal API token (`xc-token`).
-   - Grants permission to edit any case regardless of workflow status, assign curators, alter curation decisions, add method diagrams, inspect revision history, and post record comments.
-   - All server-side requests to NocoDB execute via the Cloudflare Worker proxy using strict schema sanitization and field length limits.
+The system enforces a declarative Role-Based Access Control (RBAC) model across all field reads, creations, and updates:
+
+| Role Tier | Rank | Description |
+| :--- | :---: | :--- |
+| `PUBLIC` | 1 | Anonymous user browsing or submitting a new case study. |
+| `SUBMITTER` | 2 | Case submitter possessing a valid, 16-character `EditKey` matching the record. |
+| `STAFF` | 3 | Authenticated NocoDB user with base editor/creator/owner permissions. |
+| `SENIOR_STAFF` | 4 | Authenticated staff user whose email is configured in `SENIOR_STAFF_EMAILS`. |
+| `SYSTEM` | 99 | Worker and database internals; read-only or server-generated (e.g. `Id`, `CreatedAt`, `UpdatedAt`). |
+
+### 5.1. Permissions Matrix for Cases Table
+
+- **Read Access**:
+  - `PUBLIC`: Project title, brief description, importance reason, headline findings, URLs, years, goals, AI forms, inclusion efforts, limitations, photos, method image, workflow status, public relations.
+  - `SUBMITTER`: All public fields plus Submitter Email (`Contact e-mail`) and the case's unique `EditKey`.
+  - `STAFF`: All submitter fields plus internal curation fields: `Curation decision`, `Assigned to`, `Research Journal Notes`, `Next Action`, `Outreach E-mail`, `Theme`, `Level of engagement`, `Auto-Summary`, and `AirTable ID`.
+  - `SENIOR_STAFF`: All staff fields plus restricted sign-off and audit logs (`Case sign off log`).
+
+- **Write / Create / Update Access**:
+  - `PUBLIC`: Can create initial submission/nomination with standard project fields and contact email. Cannot update existing records.
+  - `SUBMITTER`: Can update project narrative, participant groups, resources, messages, and uploaded photos for their own case via `editKey`. Cannot alter `Workflow: Status`, `Curation decision`, `Assigned to`, or staff workflow fields.
+  - `STAFF`: Can update all case fields, transition workflow states, assign curators, and manage research journal notes/actions.
+  - `SENIOR_STAFF`: Can update and sign off on restricted administrative/editorial logs (`Case sign off log`).
+
+---
+
+## 6. Declarative Schema Registry & Interactive CLI Synchronizer
+
+To eliminate brittle dependencies on fragile column display titles in NocoDB, all field definitions are centralized in `src/schema/caseFields.js` and enforced by `src/schema/policyEngine.js`.
+
+### 6.1. Dual-Read Resilient Resolution
+When querying NocoDB, fields are resolved hierarchically:
+1. Current NocoDB column title (`nocodbTitle`)
+2. Internal NocoDB column ID (`id`, e.g. `cth5sqxxjmdukkm`)
+3. Canonical client key (`clientKey`, e.g. `projectTitle`)
+
+If a column is renamed in the NocoDB web interface, the application gracefully continues functioning without downtime or code breakage.
+
+### 6.2. Interactive CLI Tool (`update-case-fields.js`)
+When columns are added, renamed, or modified in NocoDB, developers or administrators run:
+
+```bash
+npm run update-schema
+```
+
+This interactive CLI tool:
+1. Connects to the live NocoDB REST API using `NOCODB_API_TOKEN` and fetches the table schema for `Cases` (`m1e33iafsgoy4re`).
+2. Compares live database columns against `src/schema/caseFields.js`.
+3. Detects renamed columns and updates `nocodbTitle` while preserving all existing RBAC permissions and validation rules.
+4. Syncs choices for `SingleSelect` and `MultiSelect` fields automatically.
+5. For any **new** columns discovered in NocoDB, interactively prompts the user:
+   - JSON client property key (suggesting camelCase generated from the title)
+   - Read permission tier (`PUBLIC`, `SUBMITTER`, `STAFF`, `SENIOR_STAFF`, `SYSTEM`)
+   - Create permission tier (`PUBLIC`, `SUBMITTER`, `STAFF`, `SENIOR_STAFF`, `SYSTEM`)
+   - Update permission tier (`SUBMITTER`, `PUBLIC`, `STAFF`, `SENIOR_STAFF`, `SYSTEM`)
+   - Validation constraints (max length, email/URL validation)
+6. Regenerates and saves `src/schema/caseFields.js`.
+
+**Flags & Automation**:
+- `--dry-run`: Inspect schema differences and prompts without writing any changes.
+- `--non-interactive` (or `-y`): Automatically accept smart defaults (used in CI/CD pipelines).
+- `--file <path>`: Read schema from an offline JSON dump instead of fetching live from NocoDB.
+
 

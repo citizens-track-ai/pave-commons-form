@@ -516,6 +516,13 @@ async function goToStage(targetStageId, options = {}) {
     }
   });
 
+  if (targetStageId === "stage-5") {
+    requestAnimationFrame(() => {
+      autoResizeAllMessageTextareas();
+      setTimeout(autoResizeAllMessageTextareas, 50);
+    });
+  }
+
   // Update dynamic Next / Back links based on current active stages sequence
   const isFull = state.submissionIntent === "full" || state.isEditMode;
 
@@ -638,6 +645,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initMethodImageManager();
   initRichTextEditors();
   initJournalAddEntryBtn();
+  initWorkflowEditLinkControls();
   initMessagesManager();
   initStaffAuthAndDrawer();
   initEditAutoSaveControls();
@@ -949,6 +957,7 @@ function updateStaffAuthUI() {
   }
 
   renderStageTabs();
+  renderMessagesTable();
   if (!state.staffUser && state.currentStageId === "stage-8") {
     goToStage("stage-1");
   }
@@ -1484,6 +1493,7 @@ async function checkEditMode() {
       setCheckedValues("nextAction", c.nextAction);
       const outreachInput = document.getElementById("outreachEmail");
       if (outreachInput) outreachInput.value = c.outreachEmail || "";
+      updateWorkflowEditLinkUI(c.id, c.editKey || state.editKey);
       if (state.staffCanEdit && workflowRow) {
         workflowRow.classList.remove("hidden");
         if (workflowSelect) workflowSelect.value = c.workflowStatus || "Submission";
@@ -3952,6 +3962,54 @@ function initJournalAddEntryBtn() {
   });
 }
 
+function updateWorkflowEditLinkUI(caseId, editKey) {
+  const input = document.getElementById("workflowEditUrlField");
+  const copyBtn = document.getElementById("workflowCopyEditLinkBtn");
+  if (!input) return;
+
+  const effectiveId = caseId || state.caseId;
+  const effectiveKey = editKey || state.editKey;
+
+  if (effectiveId && effectiveKey) {
+    const editUrl = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(effectiveId)}&editKey=${encodeURIComponent(effectiveKey)}`;
+    input.value = editUrl;
+    if (copyBtn) copyBtn.disabled = false;
+  } else {
+    input.value = "";
+    input.placeholder = "Edit link will be available once the case is loaded or saved...";
+    if (copyBtn) copyBtn.disabled = true;
+  }
+}
+
+function initWorkflowEditLinkControls() {
+  const copyBtn = document.getElementById("workflowCopyEditLinkBtn");
+  const input = document.getElementById("workflowEditUrlField");
+  if (!copyBtn || !input) return;
+
+  copyBtn.addEventListener("click", async () => {
+    const url = input.value;
+    if (!url) return;
+    try {
+      input.select();
+      await navigator.clipboard.writeText(url);
+      copyBtn.textContent = "✓ Copied!";
+      copyBtn.classList.add("copied");
+      setTimeout(() => {
+        copyBtn.textContent = "Copy Link";
+        copyBtn.classList.remove("copied");
+      }, 3000);
+    } catch (_) {
+      input.focus();
+      input.select();
+      document.execCommand("copy");
+      copyBtn.textContent = "✓ Copied!";
+      setTimeout(() => {
+        copyBtn.textContent = "Copy Link";
+      }, 3000);
+    }
+  });
+}
+
 /* -------------------------------------------------------------
  * 6. Messages Manager (Outputs Stage: Issues, Actions, Recommendations, Quotes)
  * ------------------------------------------------------------- */
@@ -3975,19 +4033,73 @@ function recalculateAutoTitles() {
   });
 }
 
+function splitPastedText(rawText, splitMode, delimiterChar) {
+  if (!rawText) return [];
+  let chunks = [];
+
+  if (splitMode === "clear-line") {
+    // Split on clear lines (double linebreak / 1+ blank lines between messages)
+    chunks = rawText.split(/\r?\n\s*\r?\n+/);
+    // Non-splitting line breaks replaced with a single space
+    chunks = chunks.map((c) =>
+      c
+        .replace(/\r?\n+/g, " ")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+    );
+  } else if (splitMode === "character") {
+    const delim = delimiterChar !== undefined && delimiterChar !== "" ? delimiterChar : ";";
+    chunks = rawText.split(delim);
+    // Non-splitting line breaks replaced with a single space
+    chunks = chunks.map((c) =>
+      c
+        .replace(/\r?\n+/g, " ")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+    );
+  } else {
+    // Default: 'newline'
+    chunks = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim());
+  }
+
+  return chunks.filter((c) => Boolean(c && c.length > 0));
+}
+
 function initMessagesManager() {
   const pasteModal = document.getElementById("pasteMessagesModal");
   const pasteTitle = document.getElementById("pasteModalTitle");
   const pasteTypeSelect = document.getElementById("pasteMessagesType");
+  const pasteShortTitleInput = document.getElementById("pasteMessagesShortTitle");
+  const pasteCreditLineGroup = document.getElementById("pasteCreditLineGroup");
+  const pasteCreditLineInput = document.getElementById("pasteMessagesCreditLine");
   const pasteTextarea = document.getElementById("pasteMessagesTextarea");
   const pasteCount = document.getElementById("pastePreviewCount");
   const cancelBtn = document.getElementById("cancelPasteBtn");
   const confirmBtn = document.getElementById("confirmPasteBtn");
+  const splitRadios = document.querySelectorAll('input[name="pasteSplitMode"]');
+  const splitCharWrapper = document.getElementById("pasteSplitCharWrapper");
+  const splitCharInput = document.getElementById("pasteSplitCharInput");
+  const clearLineHint = document.getElementById("pasteClearLineHint");
 
   const btnIssue = document.getElementById("addIssuesBtn");
   const btnAction = document.getElementById("addActionsBtn");
   const btnRec = document.getElementById("addRecommendationsBtn");
   const btnQuote = document.getElementById("addQuotesBtn");
+
+  function getSelectedSplitMode() {
+    const checked = document.querySelector('input[name="pasteSplitMode"]:checked');
+    return checked ? checked.value : "newline";
+  }
+
+  function updatePasteCounter() {
+    if (!pasteTextarea || !pasteCount) return;
+    const splitMode = getSelectedSplitMode();
+    const delim = splitCharInput ? splitCharInput.value : ";";
+    const entries = splitPastedText(pasteTextarea.value, splitMode, delim);
+    pasteCount.textContent = `${entries.length} ${entries.length === 1 ? "entry" : "entries"} detected`;
+  }
 
   function openPasteModal(type) {
     if (!pasteModal) return;
@@ -4001,6 +4113,28 @@ function initMessagesManager() {
         Quote: "Add Quotes",
       };
       pasteTitle.textContent = titles[targetType] || `Add ${targetType}s`;
+    }
+    if (pasteShortTitleInput) {
+      pasteShortTitleInput.value = "";
+      pasteShortTitleInput.placeholder = `e.g. ${targetType}`;
+    }
+    if (pasteCreditLineGroup) {
+      pasteCreditLineGroup.classList.toggle("hidden", !state.staffUser);
+    }
+    if (pasteCreditLineInput) {
+      pasteCreditLineInput.value = "";
+    }
+    splitRadios.forEach((r) => {
+      r.checked = r.value === "newline";
+    });
+    if (clearLineHint) {
+      clearLineHint.classList.add("hidden");
+    }
+    if (splitCharWrapper) {
+      splitCharWrapper.classList.add("hidden");
+    }
+    if (splitCharInput) {
+      splitCharInput.value = "";
     }
     if (pasteTextarea) {
       pasteTextarea.value = "";
@@ -4019,14 +4153,29 @@ function initMessagesManager() {
   if (btnRec) btnRec.addEventListener("click", () => openPasteModal("Recommendation"));
   if (btnQuote) btnQuote.addEventListener("click", () => openPasteModal("Quote"));
 
-  if (pasteTextarea && pasteCount) {
-    pasteTextarea.addEventListener("input", () => {
-      const lines = pasteTextarea.value
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
-      pasteCount.textContent = `${lines.length} ${lines.length === 1 ? "entry" : "entries"} detected`;
+  splitRadios.forEach((r) => {
+    r.addEventListener("change", () => {
+      const isChar = r.value === "character" && r.checked;
+      const isClearLine = r.value === "clear-line" && r.checked;
+      if (splitCharWrapper) {
+        splitCharWrapper.classList.toggle("hidden", !isChar);
+      }
+      if (clearLineHint) {
+        clearLineHint.classList.toggle("hidden", !isClearLine);
+      }
+      if (isChar && splitCharInput) {
+        splitCharInput.focus();
+      }
+      updatePasteCounter();
     });
+  });
+
+  if (splitCharInput) {
+    splitCharInput.addEventListener("input", updatePasteCounter);
+  }
+
+  if (pasteTextarea) {
+    pasteTextarea.addEventListener("input", updatePasteCounter);
   }
 
   if (cancelBtn && pasteModal) {
@@ -4035,24 +4184,40 @@ function initMessagesManager() {
 
   if (confirmBtn && pasteModal) {
     confirmBtn.addEventListener("click", () => {
-      const lines = (pasteTextarea?.value || "")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
+      const splitMode = getSelectedSplitMode();
+      const delim = splitCharInput ? splitCharInput.value : ";";
+      const entries = splitPastedText(pasteTextarea?.value || "", splitMode, delim);
 
-      if (lines.length === 0) {
-        alert("Please paste at least one line of text or click Cancel.");
+      if (entries.length === 0) {
+        alert("Please paste at least one message entry or click Cancel.");
         pasteTextarea?.focus();
         return;
       }
 
       const selectedType = pasteTypeSelect?.value || "Recommendation";
-      lines.forEach((line) => {
+      const customShortTitle = (pasteShortTitleInput?.value || "").trim();
+      const creditLine = state.staffUser && pasteCreditLineInput ? (pasteCreditLineInput.value || "").trim() : "";
+
+      entries.forEach((text, i) => {
+        let title = "";
+        if (customShortTitle) {
+          if (entries.length === 1) {
+            title = customShortTitle;
+          } else if (customShortTitle.includes("#")) {
+            title = customShortTitle.replace("#", i + 1);
+          } else {
+            title = `${customShortTitle} ${i + 1}`;
+          }
+        } else {
+          title = getNextMessageTitle(selectedType);
+        }
+
         state.messages.push({
           id: null,
-          title: getNextMessageTitle(selectedType),
-          text: line,
+          title,
+          text,
           type: selectedType,
+          additionalCreditLine: creditLine,
         });
       });
 
@@ -4064,6 +4229,12 @@ function initMessagesManager() {
       }
     });
   }
+
+  window.addEventListener("resize", () => {
+    if (state.currentStageId === "stage-5") {
+      autoResizeAllMessageTextareas();
+    }
+  });
 }
 
 function getMessageTypeClass(type) {
@@ -4071,6 +4242,20 @@ function getMessageTypeClass(type) {
   if (type === "Action") return "type-action";
   if (type === "Quote") return "type-quote";
   return "type-recommendation";
+}
+
+function autoResizeAllMessageTextareas() {
+  const container = document.getElementById("messagesTableContainer");
+  if (!container) return;
+  const stage5 = document.getElementById("stage-5");
+  if (stage5 && stage5.classList.contains("hidden")) return;
+  const textareas = container.querySelectorAll(".msg-text-input");
+  textareas.forEach((ta) => {
+    ta.style.height = "auto";
+    if (ta.scrollHeight > 0) {
+      ta.style.height = `${Math.max(ta.scrollHeight, 40)}px`;
+    }
+  });
 }
 
 function renderMessagesTable() {
@@ -4099,6 +4284,7 @@ function renderMessagesTable() {
           title: getNextMessageTitle(defaultType),
           text: "",
           type: defaultType,
+          additionalCreditLine: "",
         });
         renderMessagesTable();
         const inputs = container.querySelectorAll(".msg-text-input");
@@ -4115,27 +4301,49 @@ function renderMessagesTable() {
   const recCount = state.messages.filter((m) => m.type === "Recommendation").length;
   const quoteCount = state.messages.filter((m) => m.type === "Quote").length;
 
+  const isStaff = Boolean(state.staffUser);
   const tableWrapper = document.createElement("div");
   tableWrapper.className = "messages-table-wrap";
 
   let rowsHtml = "";
   state.messages.forEach((msg, idx) => {
     const typeClass = getMessageTypeClass(msg.type);
+
+    let creditHtml = "";
+    if (isStaff) {
+      creditHtml = `
+        <div class="msg-credit-row">
+          <label class="msg-credit-label" for="msgCredit_${idx}">Additional credit line:</label>
+          <input type="text" id="msgCredit_${idx}" class="msg-credit-input" data-index="${idx}" value="${escapeHtml(msg.additionalCreditLine || "")}" placeholder="e.g. Session attribution, specific group or source...">
+        </div>
+      `;
+    } else if (msg.additionalCreditLine) {
+      creditHtml = `
+        <div class="msg-credit-row msg-credit-readonly">
+          <span class="msg-credit-label">Credit:</span>
+          <span>${escapeHtml(msg.additionalCreditLine)}</span>
+        </div>
+      `;
+    }
+
     rowsHtml += `
       <tr data-index="${idx}">
         <td class="col-type">
-          <select class="msg-type-select ${typeClass}" data-index="${idx}">
+          <select class="msg-type-select ${typeClass}" data-index="${idx}" title="Change message type">
             <option value="Issue" ${msg.type === "Issue" ? "selected" : ""}>Issue</option>
             <option value="Action" ${msg.type === "Action" ? "selected" : ""}>Action</option>
             <option value="Recommendation" ${msg.type === "Recommendation" ? "selected" : ""}>Recommendation</option>
             <option value="Quote" ${msg.type === "Quote" ? "selected" : ""}>Quote</option>
           </select>
         </td>
-        <td class="col-title">
-          <input type="text" class="msg-title-input" data-index="${idx}" value="${escapeHtml(msg.title || "")}" placeholder="e.g. ${escapeHtml(msg.type || "Recommendation")} 1">
-        </td>
         <td class="col-content">
-          <textarea class="msg-text-input" data-index="${idx}" rows="2" placeholder="Enter message text...">${escapeHtml(msg.text)}</textarea>
+          <div class="msg-content-stack">
+            <div class="msg-title-row">
+              <input type="text" class="msg-title-input" data-index="${idx}" value="${escapeHtml(msg.title || "")}" placeholder="e.g. ${escapeHtml(msg.type || "Recommendation")} 1" title="Short title">
+            </div>
+            <textarea class="msg-text-input" data-index="${idx}" rows="1" placeholder="Enter message text...">${escapeHtml(msg.text)}</textarea>
+            ${creditHtml}
+          </div>
         </td>
         <td class="col-actions">
           <button type="button" class="btn-remove-msg" data-index="${idx}" title="Remove entry" aria-label="Remove entry">&times;</button>
@@ -4148,9 +4356,8 @@ function renderMessagesTable() {
     <table class="messages-table">
       <thead>
         <tr>
-          <th style="width: 155px;">Type</th>
-          <th style="width: 190px;">Short Title</th>
-          <th>Message Content (Inline Editable)</th>
+          <th style="width: 140px;">Type</th>
+          <th>Message Content</th>
           <th style="width: 45px; text-align: center;"></th>
         </tr>
       </thead>
@@ -4172,7 +4379,29 @@ function renderMessagesTable() {
 
   container.appendChild(tableWrapper);
 
-  // Wire events
+  // Auto-resize textarea helper to size to fit content
+  function autoResizeTextarea(ta) {
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.max(ta.scrollHeight, 40)}px`;
+  }
+
+  // Text inputs
+  const textInputs = tableWrapper.querySelectorAll(".msg-text-input");
+  textInputs.forEach((ta) => {
+    autoResizeTextarea(ta);
+    ta.addEventListener("input", (e) => {
+      autoResizeTextarea(e.target);
+      const idx = parseInt(e.target.dataset.index, 10);
+      if (!isNaN(idx) && state.messages[idx]) {
+        state.messages[idx].text = e.target.value;
+        updateStageProgress();
+        refreshDirtyStateUI();
+      }
+    });
+  });
+
+  // Title inputs
   const titleInputs = tableWrapper.querySelectorAll(".msg-title-input");
   titleInputs.forEach((inp) => {
     inp.addEventListener("input", (e) => {
@@ -4185,18 +4414,19 @@ function renderMessagesTable() {
     });
   });
 
-  const textInputs = tableWrapper.querySelectorAll(".msg-text-input");
-  textInputs.forEach((ta) => {
-    ta.addEventListener("input", (e) => {
+  // Credit line inputs (Staff only)
+  const creditInputs = tableWrapper.querySelectorAll(".msg-credit-input");
+  creditInputs.forEach((inp) => {
+    inp.addEventListener("input", (e) => {
       const idx = parseInt(e.target.dataset.index, 10);
       if (!isNaN(idx) && state.messages[idx]) {
-        state.messages[idx].text = e.target.value;
-        updateStageProgress();
+        state.messages[idx].additionalCreditLine = e.target.value;
         refreshDirtyStateUI();
       }
     });
   });
 
+  // Type selects
   const typeSelects = tableWrapper.querySelectorAll(".msg-type-select");
   typeSelects.forEach((sel) => {
     sel.addEventListener("change", (e) => {
@@ -4220,6 +4450,7 @@ function renderMessagesTable() {
     });
   });
 
+  // Remove buttons
   const deleteBtns = tableWrapper.querySelectorAll(".btn-remove-msg");
   deleteBtns.forEach((btn) => {
     btn.addEventListener("click", (e) => {
@@ -4236,6 +4467,7 @@ function renderMessagesTable() {
     });
   });
 
+  // Add single message button
   const tableAddBtn = tableWrapper.querySelector("#tableAddSingleBtn");
   if (tableAddBtn) {
     tableAddBtn.addEventListener("click", () => {
@@ -4245,6 +4477,7 @@ function renderMessagesTable() {
         title: getNextMessageTitle(defaultType),
         text: "",
         type: defaultType,
+        additionalCreditLine: "",
       });
       renderMessagesTable();
       const updatedInputs = container.querySelectorAll(".msg-text-input");

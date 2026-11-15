@@ -9,6 +9,20 @@
  * Resources Table: mm1j25f6w0s1hsn
  */
 
+import { CASE_FIELDS, PERMISSION_TIERS, findCaseField } from "./schema/caseFields.js";
+import {
+  ROLE_HIERARCHY,
+  isPermitted,
+  parseEmailList,
+  resolveActorRole,
+  getFieldValue,
+  canReadField,
+  canCreateField,
+  canUpdateField,
+  serializeRecordForClient,
+  prepareCaseMutation,
+} from "./schema/policyEngine.js";
+
 const NOCODB_DEFAULT_BASE_URL = "https://app.nocodb.com";
 const BASE_ID = "p1t9vvz76dbkcv8";
 
@@ -147,12 +161,12 @@ export default {
 
       // 1f. Kanban workflow/assignee update endpoint (Staff only)
       if (url.pathname === "/api/kanban/case/workflow" && (request.method === "POST" || request.method === "PATCH")) {
-        return await handleUpdateKanbanWorkflow(request, nocodbBaseUrl, nocodbToken, corsHeaders);
+        return await handleUpdateKanbanWorkflow(request, nocodbBaseUrl, nocodbToken, corsHeaders, env);
       }
 
       // 2. Staff authentication check endpoint
       if (url.pathname === "/api/auth/me" && request.method === "GET") {
-        return await handleAuthMe(request, nocodbBaseUrl, corsHeaders);
+        return await handleAuthMe(request, nocodbBaseUrl, corsHeaders, env);
       }
 
       // 3. Load case for editing endpoint
@@ -172,7 +186,7 @@ export default {
 
       // 6. Submit or Edit Case Form endpoint
       if (url.pathname === "/api/submit" && request.method === "POST") {
-        return await handleSubmitOrEditCase(request, nocodbBaseUrl, nocodbToken, corsHeaders);
+        return await handleSubmitOrEditCase(request, nocodbBaseUrl, nocodbToken, corsHeaders, env);
       }
 
       // 6. Static asset serving when deployed as Cloudflare Worker with [assets]
@@ -800,7 +814,7 @@ async function fetchAssignableUsers(baseUrl, staff, extraUsers = []) {
  * Handle GET /api/auth/me
  * Validates the user's NocoDB personal API token and returns user profile & role.
  */
-async function handleAuthMe(request, baseUrl, corsHeaders) {
+async function handleAuthMe(request, baseUrl, corsHeaders, env) {
   const staff = await verifyStaffUser(request, baseUrl);
   if (!staff.isAuthenticated) {
     return jsonResponse(
@@ -813,13 +827,21 @@ async function handleAuthMe(request, baseUrl, corsHeaders) {
     );
   }
 
+  const actorRole = resolveActorRole({ staff, isSubmitter: false, env });
+  const isSeniorStaff = actorRole === PERMISSION_TIERS.SENIOR_STAFF;
   const assignableUsers = await fetchAssignableUsers(baseUrl, staff);
 
   return jsonResponse(
     {
       authenticated: true,
       canEdit: staff.canEdit,
-      user: staff.user,
+      isSeniorStaff,
+      actorRole,
+      user: {
+        ...staff.user,
+        isSeniorStaff,
+        actorRole,
+      },
       assignableUsers,
     },
     200,
@@ -921,13 +943,13 @@ async function handleGetKanbanCases(request, url, baseUrl, nocodbToken, corsHead
       const id = rec.Id !== undefined ? rec.Id : rec.id;
       return {
         id,
-        projectTitle: rec["Project Title"] || "Untitled Case",
-        workflowStatus: rec["Workflow: Status"] || "Nomination",
-        curationDecision: rec["Curation decision"] || null,
-        assignedTo: normalizeAssignedUsers(rec["Assigned to"]),
-        createdAt: rec.CreatedAt || rec.created_at || null,
-        updatedAt: rec.UpdatedAt || rec.updated_at || null,
-        editKey: rec.EditKey || null,
+        projectTitle: getFieldValue(rec, CASE_FIELDS.projectTitle) || "Untitled Case",
+        workflowStatus: getFieldValue(rec, CASE_FIELDS.workflowStatus) || "Nomination",
+        curationDecision: getFieldValue(rec, CASE_FIELDS.curationDecision) || null,
+        assignedTo: normalizeAssignedUsers(getFieldValue(rec, CASE_FIELDS.assignedTo)),
+        createdAt: rec.CreatedAt || rec.created_at || getFieldValue(rec, CASE_FIELDS.createdAt) || null,
+        updatedAt: rec.UpdatedAt || rec.updated_at || getFieldValue(rec, CASE_FIELDS.updatedAt) || null,
+        editKey: getFieldValue(rec, CASE_FIELDS.editKey) || null,
       };
     });
 
@@ -976,11 +998,13 @@ async function handleGetKanbanCases(request, url, baseUrl, nocodbToken, corsHead
  * Handle PATCH /api/kanban/case/workflow
  * Updates a case's workflow status and/or assigned users (Staff only).
  */
-async function handleUpdateKanbanWorkflow(request, baseUrl, nocodbToken, corsHeaders) {
+async function handleUpdateKanbanWorkflow(request, baseUrl, nocodbToken, corsHeaders, env) {
   const staff = await verifyStaffUser(request, baseUrl);
   if (!staff.isAuthenticated || !staff.canEdit) {
     return jsonResponse({ error: "Staff edit permissions required." }, 401, corsHeaders);
   }
+
+  const actorRole = resolveActorRole({ staff, isSubmitter: false, env });
 
   let body;
   try {
@@ -1009,7 +1033,8 @@ async function handleUpdateKanbanWorkflow(request, baseUrl, nocodbToken, corsHea
     if (!allowed) {
       return jsonResponse({ error: "Invalid workflow status." }, 400, corsHeaders);
     }
-    patchPayload["Workflow: Status"] = allowed;
+    const workflowTitle = CASE_FIELDS.workflowStatus.nocodbTitle || "Workflow: Status";
+    patchPayload[workflowTitle] = allowed;
   }
 
   if (body.assignedTo !== undefined) {
@@ -1038,7 +1063,8 @@ async function handleUpdateKanbanWorkflow(request, baseUrl, nocodbToken, corsHea
         resolvedAssignees.push({ id: targetId, email: targetEmail });
       }
     }
-    patchPayload["Assigned to"] = resolvedAssignees;
+    const assignedTitle = CASE_FIELDS.assignedTo.nocodbTitle || "Assigned to";
+    patchPayload[assignedTitle] = resolvedAssignees;
   }
 
   const activeWriteToken = staff.userToken || nocodbToken;
@@ -1590,15 +1616,19 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
   }
 
   const caseRecord = await detailRes.json();
-  const status = (caseRecord["Workflow: Status"] || "").trim().toLowerCase();
-  const storedKey = (caseRecord["EditKey"] || "").trim();
+  const rawStatus = getFieldValue(caseRecord, CASE_FIELDS.workflowStatus) || "";
+  const status = rawStatus.trim().toLowerCase();
+  const storedKey = (getFieldValue(caseRecord, CASE_FIELDS.editKey) || "").trim();
+
+  const isSubmitter = Boolean(storedKey && storedKey.length >= 12 && storedKey === editKey);
+  const actorRole = resolveActorRole({ staff, isSubmitter, env });
 
   // Validate condition: 'Completed' cases can only be edited by authenticated NocoDB staff
   if (status === "completed" && !isStaff) {
     return jsonResponse(
       {
         error: "This case has been marked as 'Completed' and can no longer be edited. (NocoDB editors can sign in using 'Staff Sign In' to edit completed cases.)",
-        currentStatus: caseRecord["Workflow: Status"],
+        currentStatus: rawStatus,
       },
       403,
       corsHeaders
@@ -1606,7 +1636,7 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
   }
 
   // Validate condition: Stored EditKey must be at least 12 characters and match (unless authenticated staff)
-  if (!isStaff && (storedKey.length < 12 || storedKey !== editKey)) {
+  if (!isStaff && (!isSubmitter || storedKey.length < 12)) {
     return jsonResponse(
       { error: "Invalid edit key for this case." },
       403,
@@ -1680,6 +1710,7 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
           title: m["Title"] || `${type} ${typeCounters[type]}`,
           text: m["Message"] || m["Messages"] || m["Name"] || "",
           type,
+          additionalCreditLine: m["Additional Credit Line"] || "",
         };
       });
     }
@@ -1810,40 +1841,50 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
         ? {
             authenticated: true,
             canEdit: staff.canEdit,
-            user: staff.user,
+            isSeniorStaff: actorRole === PERMISSION_TIERS.SENIOR_STAFF,
+            actorRole,
+            user: {
+              ...staff.user,
+              isSeniorStaff: actorRole === PERMISSION_TIERS.SENIOR_STAFF,
+              actorRole,
+            },
             assignableUsers,
           }
         : { authenticated: false },
       case: {
         id: targetId,
-        editKey: storedKey,
-        workflowStatus: caseRecord["Workflow: Status"],
+        editKey: canReadField(CASE_FIELDS.editKey, actorRole) ? storedKey : undefined,
+        workflowStatus: getFieldValue(caseRecord, CASE_FIELDS.workflowStatus) || "",
         assignedTo,
-        curationDecision: caseRecord["Curation decision"] || "",
-        projectTitle: caseRecord["Project Title"] || "",
-        projectUrl: caseRecord["Project URL"] || "",
-        projectDescription: caseRecord["Provide a brief description of the project"] || "",
-        importanceReason: caseRecord["Why is this project important to include in the case book?"] || "",
-        initiatedMethods: ensureArray(caseRecord["How was the project initiated?"]),
-        startYear: caseRecord["What year did the project start?"] || "",
-        projectStatus: caseRecord["Project status"] || "",
-        endYear: caseRecord["What year did the project conclude?"] || "",
-        submitterName: caseRecord["Submitted by"] || "",
-        submitterEmail: caseRecord["Contact e-mail"] || "",
-        submitterRoles: ensureArray(caseRecord["Submitter role"]),
-        additionalAcknowledgements: caseRecord["Additional acknowledgements"] || "",
-        aiForms: ensureArray(caseRecord["What form of AI is the project about?"]),
-        subjectMatter: caseRecord["Describe the subject matter in your own words (one line)"] || "",
-        projectGoals: ensureArray(caseRecord["Project goals"]),
-        inclusionEfforts: caseRecord["Inclusion efforts"] || "",
-        limitations: caseRecord["What limitations to the project should be noted?"] || "",
-        headlineFindings: caseRecord["Headline findings"] || "",
-        aiAssistance: ensureArray(caseRecord["Was AI used to assist in summary generation?"]),
-        publishedResources: ensureArray(caseRecord["Which of the following resources are available for this project?"]),
-        photosAvailable: ensureArray(caseRecord["Photos available?"]),
-        photosAndImages: normalizeAttachmentsArray(caseRecord["Photos and images"]),
-        methodImage: normalizeAttachmentsArray(caseRecord["Method Image"]),
-        methodImageCaption: caseRecord["Method image caption"] || "",
+        curationDecision: canReadField(CASE_FIELDS.curationDecision, actorRole)
+          ? getFieldValue(caseRecord, CASE_FIELDS.curationDecision) || ""
+          : undefined,
+        projectTitle: getFieldValue(caseRecord, CASE_FIELDS.projectTitle) || "",
+        projectUrl: getFieldValue(caseRecord, CASE_FIELDS.projectUrl) || "",
+        projectDescription: getFieldValue(caseRecord, CASE_FIELDS.projectDescription) || "",
+        importanceReason: getFieldValue(caseRecord, CASE_FIELDS.importanceReason) || "",
+        initiatedMethods: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.initiatedMethods)),
+        startYear: getFieldValue(caseRecord, CASE_FIELDS.startYear) || "",
+        projectStatus: getFieldValue(caseRecord, CASE_FIELDS.projectStatus) || "",
+        endYear: getFieldValue(caseRecord, CASE_FIELDS.endYear) || "",
+        submitterName: getFieldValue(caseRecord, CASE_FIELDS.submitterName) || "",
+        submitterEmail: canReadField(CASE_FIELDS.submitterEmail, actorRole)
+          ? getFieldValue(caseRecord, CASE_FIELDS.submitterEmail) || ""
+          : undefined,
+        submitterRoles: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.submitterRoles)),
+        additionalAcknowledgements: getFieldValue(caseRecord, CASE_FIELDS.additionalAcknowledgements) || "",
+        aiForms: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.aiForms)),
+        subjectMatter: getFieldValue(caseRecord, CASE_FIELDS.subjectMatter) || "",
+        projectGoals: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.projectGoals)),
+        inclusionEfforts: getFieldValue(caseRecord, CASE_FIELDS.inclusionEfforts) || "",
+        limitations: getFieldValue(caseRecord, CASE_FIELDS.limitations) || "",
+        headlineFindings: getFieldValue(caseRecord, CASE_FIELDS.headlineFindings) || "",
+        aiAssistance: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.aiAssistance)),
+        publishedResources: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.publishedResources)),
+        photosAvailable: ensureArray(getFieldValue(caseRecord, CASE_FIELDS.photosAvailable)),
+        photosAndImages: normalizeAttachmentsArray(getFieldValue(caseRecord, CASE_FIELDS.photosAndImages)),
+        methodImage: normalizeAttachmentsArray(getFieldValue(caseRecord, CASE_FIELDS.methodImage)),
+        methodImageCaption: getFieldValue(caseRecord, CASE_FIELDS.methodImageCaption) || "",
         geographicScope: mapLinkedLocations(caseRecord["Geographic scope"]),
         leadOrganisations: formatOrgLink(caseRecord["Lead organisations"]),
         fundingOrganisations: formatOrgLink(caseRecord["Funding Organisations"]),
@@ -1854,9 +1895,18 @@ async function handleGetCaseForEdit(request, url, baseUrl, token, corsHeaders, e
         comments: staff.isAuthenticated ? comments : undefined,
         revisions: staff.isAuthenticated ? revisions : undefined,
         activityWarning: staff.isAuthenticated ? activityWarning : undefined,
-        researchJournalNotes: staff.isAuthenticated ? caseRecord["Research Journal Notes"] || "" : undefined,
-        nextAction: staff.isAuthenticated ? ensureArray(caseRecord["Next Action"]) : undefined,
-        outreachEmail: staff.isAuthenticated ? caseRecord["Outreach E-mail"] || "" : undefined,
+        researchJournalNotes: canReadField(CASE_FIELDS.researchJournalNotes, actorRole)
+          ? getFieldValue(caseRecord, CASE_FIELDS.researchJournalNotes) || ""
+          : undefined,
+        nextAction: canReadField(CASE_FIELDS.nextAction, actorRole)
+          ? ensureArray(getFieldValue(caseRecord, CASE_FIELDS.nextAction))
+          : undefined,
+        outreachEmail: canReadField(CASE_FIELDS.outreachEmail, actorRole)
+          ? getFieldValue(caseRecord, CASE_FIELDS.outreachEmail) || ""
+          : undefined,
+        caseSignOffLog: canReadField(CASE_FIELDS.caseSignOffLog, actorRole)
+          ? getFieldValue(caseRecord, CASE_FIELDS.caseSignOffLog) || ""
+          : undefined,
       },
     },
     200,
@@ -2092,7 +2142,7 @@ async function handleFileUpload(request, url, baseUrl, token, corsHeaders) {
 /**
  * Handle Case submission (Create new OR Update existing)
  */
-async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
+async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders, env) {
   const contentLength = request.headers.get("content-length");
   if (contentLength && parseInt(contentLength, 10) > MAX_PAYLOAD_BYTES) {
     return jsonResponse(
@@ -2121,6 +2171,7 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
   const isEditMode = Boolean(payload.caseId && (payload.editKey || isStaffEditor));
   let existingCaseId = null;
   let existingRec = null;
+  let isSubmitter = false;
 
   // If in edit mode, strictly verify authorization conditions
   if (isEditMode) {
@@ -2144,8 +2195,9 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
     }
 
     existingRec = await checkRes.json();
-    const status = (existingRec["Workflow: Status"] || "").trim().toLowerCase();
-    const storedKey = (existingRec["EditKey"] || "").trim();
+    const rawStatus = getFieldValue(existingRec, CASE_FIELDS.workflowStatus) || "";
+    const status = rawStatus.trim().toLowerCase();
+    const storedKey = (getFieldValue(existingRec, CASE_FIELDS.editKey) || "").trim();
 
     if (status === "completed" && !isStaffEditor) {
       return jsonResponse(
@@ -2155,7 +2207,8 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
       );
     }
 
-    if (!isStaffEditor && (storedKey.length < 12 || storedKey !== editKey)) {
+    isSubmitter = Boolean(storedKey && storedKey.length >= 12 && storedKey === editKey);
+    if (!isStaffEditor && (!isSubmitter || storedKey !== editKey)) {
       return jsonResponse(
         { error: "Invalid edit key for this case." },
         403,
@@ -2165,6 +2218,8 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
 
     existingCaseId = caseId;
   }
+
+  const actorRole = resolveActorRole({ staff, isSubmitter, env });
 
   // Determine which scopes to sync (supports partial/stage-level saves in edit mode)
   const allScopes = ["case", "organisations", "participants", "resources", "messages"];
@@ -2188,16 +2243,27 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
   const currentResIds = extractIds(existingRec?.["Supporting resources"]);
   const currentMsgIds = extractIds(existingRec?.["Messages"]);
 
+  // Build sanitized Case mutation object using policy engine
+  const { mutation: caseData, errors: mutationErrors } = prepareCaseMutation(payload, actorRole, isEditMode);
+  if (mutationErrors.length > 0) {
+    return jsonResponse({ error: mutationErrors[0], errors: mutationErrors }, 400, corsHeaders);
+  }
+
   // Validate required Project Title
+  const projectTitleKey = CASE_FIELDS.projectTitle.nocodbTitle || "Project Title";
   const projectTitle =
-    sanitizeString(payload.projectTitle, 250) ||
-    (isEditMode ? sanitizeString(existingRec?.["Project Title"], 250) : "");
+    caseData[projectTitleKey] ||
+    (isEditMode ? getFieldValue(existingRec, CASE_FIELDS.projectTitle) : "");
   if (!projectTitle) {
     return jsonResponse({ error: "Project Title is required." }, 400, corsHeaders);
   }
+  caseData[projectTitleKey] = projectTitle;
 
   // Validate Submitter Email (strictly required on new submission; validated if present on edit)
-  const submitterEmail = sanitizeString(payload.submitterEmail, 150);
+  const submitterEmailKey = CASE_FIELDS.submitterEmail.nocodbTitle || "Contact e-mail";
+  const submitterEmail =
+    caseData[submitterEmailKey] ||
+    (isEditMode ? getFieldValue(existingRec, CASE_FIELDS.submitterEmail) : "");
   if (!isEditMode && (!submitterEmail || !isValidEmail(submitterEmail))) {
     return jsonResponse(
       { error: "A valid contact email address is required." },
@@ -2212,10 +2278,13 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
       corsHeaders
     );
   }
+  if (submitterEmail) {
+    caseData[submitterEmailKey] = submitterEmail;
+  }
 
   // Strict URL validation on Project URL
-  const projectUrl = sanitizeString(payload.projectUrl, 500);
-  if (projectUrl && !isValidHttpUrl(projectUrl)) {
+  const projectUrlKey = CASE_FIELDS.projectUrl.nocodbTitle || "Project URL";
+  if (caseData[projectUrlKey] && !isValidHttpUrl(caseData[projectUrlKey])) {
     return jsonResponse(
       { error: "Project URL must be a valid http:// or https:// address." },
       400,
@@ -2246,146 +2315,70 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
     );
   }
 
-  // Prepare Case data
-  const isNomination = payload.submissionIntent === "nomination";
-  const caseData = {
-    "Project Title": projectTitle,
-    "Project URL": projectUrl || null,
-    "Provide a brief description of the project": sanitizeString(payload.projectDescription, 10000) || null,
-    "Why is this project important to include in the case book?": sanitizeString(payload.importanceReason, 5000) || null,
-    "How was the project initiated?": sanitizeStringArray(payload.initiatedMethods, 5),
-    "What year did the project start?": clampNumber(payload.startYear, 1950, 2050),
-    "Project status": sanitizeAllowedOption(payload.projectStatus, ["Planned", "In Progress", "Complete"]),
-    "What year did the project conclude?": clampNumber(payload.endYear, 1950, 2050),
-    "Submitted by": sanitizeString(payload.submitterName, 150) || null,
-    "Contact e-mail": submitterEmail || (isEditMode ? existingRec?.["Contact e-mail"] || null : null),
-    "Submitter role": sanitizeStringArray(payload.submitterRoles, 10),
-    "Additional acknowledgements": sanitizeString(payload.additionalAcknowledgements, 500) || null,
-    "What form of AI is the project about?": sanitizeStringArray(payload.aiForms, 10),
-    "Describe the subject matter in your own words (one line)": sanitizeString(payload.subjectMatter, 300) || null,
-    "Project goals": sanitizeStringArray(payload.projectGoals, 15),
-    "Inclusion efforts": sanitizeString(payload.inclusionEfforts, 5000) || null,
-    "What limitations to the project should be noted?": sanitizeString(payload.limitations, 5000) || null,
-    "Headline findings": sanitizeString(payload.headlineFindings, 10000) || null,
-    "Was AI used to assist in summary generation?": sanitizeStringArray(payload.aiAssistance, 5),
-    "Which of the following resources are available for this project?": sanitizeStringArray(payload.publishedResources, 10),
-    "Photos available?": sanitizeStringArray(payload.photosAvailable, 5),
-  };
-
-  if (payload.photosAndImages !== undefined) {
-    caseData["Photos and images"] = prepareAttachmentsForNocoDB(
+  // Format attachment fields for NocoDB
+  if (payload.photosAndImages !== undefined && canUpdateField(CASE_FIELDS.photosAndImages, actorRole)) {
+    caseData[CASE_FIELDS.photosAndImages.nocodbTitle] = prepareAttachmentsForNocoDB(
       payload.photosAndImages,
       MAX_PHOTOS
     );
   }
 
-  if (payload.methodImage !== undefined) {
-    caseData["Method Image"] = prepareAttachmentsForNocoDB(
+  if (payload.methodImage !== undefined && canUpdateField(CASE_FIELDS.methodImage, actorRole)) {
+    caseData[CASE_FIELDS.methodImage.nocodbTitle] = prepareAttachmentsForNocoDB(
       payload.methodImage,
       1
     );
   }
 
-  if (payload.methodImageCaption !== undefined) {
-    caseData["Method image caption"] = sanitizeString(payload.methodImageCaption, 500) || null;
-  }
-
   // Only assign workflow status and editKey on initial creation (or allow authenticated staff to update workflow status and assigned individual)
   let generatedEditKey = null;
   if (!isEditMode) {
-    caseData["Workflow: Status"] = isNomination ? "Nomination" : "Submission";
+    const isNomination = payload.submissionIntent === "nomination";
+    caseData[CASE_FIELDS.workflowStatus.nocodbTitle] = isNomination ? "Nomination" : "Submission";
     generatedEditKey = generateSecureKey(16);
-    caseData["EditKey"] = generatedEditKey;
-  } else if (isStaffEditor) {
-    if (payload.workflowStatus) {
-      const allowedWorkflow = sanitizeAllowedOption(payload.workflowStatus, [
-        "Nomination",
-        "Submission",
-        "Draft",
-        "Under Review",
-        "Completed",
-        "Rejected",
-        "Duplicate",
-      ]);
-      if (allowedWorkflow) {
-        caseData["Workflow: Status"] = allowedWorkflow;
-      }
-    }
-
-    if (payload.curationDecision !== undefined) {
-      const allowedCuration = sanitizeAllowedOption(payload.curationDecision, [
-        "Featured Full Case",
-        "Full Case",
-        "Mapping Entry",
-        "Do not include",
-      ]);
-      caseData["Curation decision"] = allowedCuration || null;
-    }
-
-    if (payload.assignedTo !== undefined) {
-      const rawInput = Array.isArray(payload.assignedTo)
-        ? payload.assignedTo
-        : payload.assignedTo
-        ? [payload.assignedTo]
-        : [];
-      const knownUsers = await fetchAssignableUsers(
-        baseUrl,
-        staff,
-        normalizeAssignedUsers(existingRec?.["Assigned to"])
+    caseData[CASE_FIELDS.editKey.nocodbTitle] = generatedEditKey;
+  } else if (canUpdateField(CASE_FIELDS.assignedTo, actorRole) && payload.assignedTo !== undefined) {
+    const rawInput = Array.isArray(payload.assignedTo)
+      ? payload.assignedTo
+      : payload.assignedTo
+      ? [payload.assignedTo]
+      : [];
+    const knownUsers = await fetchAssignableUsers(
+      baseUrl,
+      staff,
+      normalizeAssignedUsers(getFieldValue(existingRec, CASE_FIELDS.assignedTo))
+    );
+    const resolvedAssignees = [];
+    for (const item of rawInput) {
+      if (!item) continue;
+      const targetId =
+        typeof item === "string"
+          ? sanitizeString(item, 80)
+          : sanitizeString(String(item.id || ""), 80);
+      const targetEmail =
+        typeof item === "object" && item.email
+          ? sanitizeString(String(item.email), 150)
+          : "";
+      if (!targetId && !targetEmail) continue;
+      const matched = knownUsers.find(
+        (u) =>
+          (targetId && u.id === targetId) ||
+          (targetEmail && u.email.toLowerCase() === targetEmail.toLowerCase()) ||
+          (targetId && u.email.toLowerCase() === targetId.toLowerCase())
       );
-      const resolvedAssignees = [];
-      for (const item of rawInput) {
-        if (!item) continue;
-        const targetId =
-          typeof item === "string"
-            ? sanitizeString(item, 80)
-            : sanitizeString(String(item.id || ""), 80);
-        const targetEmail =
-          typeof item === "object" && item.email
-            ? sanitizeString(String(item.email), 150)
-            : "";
-        if (!targetId && !targetEmail) continue;
-        const matched = knownUsers.find(
-          (u) =>
-            (targetId && u.id === targetId) ||
-            (targetEmail && u.email.toLowerCase() === targetEmail.toLowerCase()) ||
-            (targetId && u.email.toLowerCase() === targetId.toLowerCase())
-        );
-        if (matched && matched.id) {
-          resolvedAssignees.push({
-            id: matched.id,
-            ...(matched.email ? { email: matched.email } : {}),
-          });
-        } else if (targetId && targetId.startsWith("us")) {
-          resolvedAssignees.push({
-            id: targetId,
-            ...(targetEmail ? { email: targetEmail } : {}),
-          });
-        }
+      if (matched && matched.id) {
+        resolvedAssignees.push({
+          id: matched.id,
+          ...(matched.email ? { email: matched.email } : {}),
+        });
+      } else if (targetId && targetId.startsWith("us")) {
+        resolvedAssignees.push({
+          id: targetId,
+          ...(targetEmail ? { email: targetEmail } : {}),
+        });
       }
-      caseData["Assigned to"] = resolvedAssignees;
     }
-  }
-
-  // Staff-only workflow tab fields (editable on both new submissions and edits by staff)
-  if (isStaffEditor) {
-    if (payload.researchJournalNotes !== undefined) {
-      caseData["Research Journal Notes"] = sanitizeString(payload.researchJournalNotes, 20000) || null;
-    }
-    if (payload.nextAction !== undefined) {
-      caseData["Next Action"] = sanitizeStringArray(payload.nextAction, 15);
-    }
-    if (payload.outreachEmail !== undefined) {
-      const trimmedOutreach = sanitizeString(payload.outreachEmail, 254);
-      if (trimmedOutreach && !isValidEmail(trimmedOutreach)) {
-        return jsonResponse(
-          { error: "Please enter a valid Outreach E-mail address." },
-          400,
-          corsHeaders
-        );
-      }
-      caseData["Outreach E-mail"] = trimmedOutreach || null;
-    }
+    caseData[CASE_FIELDS.assignedTo.nocodbTitle] = resolvedAssignees;
   }
 
   let finalCaseId;
@@ -2611,6 +2604,10 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
           "Type": type,
         };
 
+        if (m.additionalCreditLine !== undefined) {
+          mFields["Additional Credit Line"] = sanitizeString(m.additionalCreditLine, 255) || null;
+        }
+
         let targetMsgId = null;
         if (m.id) {
           targetMsgId = Number(m.id);
@@ -2645,6 +2642,7 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders) {
           title,
           text,
           type,
+          additionalCreditLine: mFields["Additional Credit Line"] || m.additionalCreditLine || "",
         });
       }
     }

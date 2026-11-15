@@ -1259,6 +1259,11 @@
             <h4>${escapeHtml(msg.title || `${meta.label} ${idx + 1}`)}</h4>
           </div>
           <div class="pave-rec-body pave-prose" data-md-content="${escapeHtml(msg.text || "")}"></div>
+          ${
+            msg.additionalCreditLine
+              ? `<div class="pave-rec-credit" style="margin-top: 0.4rem; font-size: 0.8rem; color: #64748b; font-style: italic;">Credit: ${escapeHtml(msg.additionalCreditLine)}</div>`
+              : ""
+          }
         </div>
       </div>
     `;
