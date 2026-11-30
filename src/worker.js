@@ -2169,6 +2169,7 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders, env)
   const activeWriteToken = isStaffEditor && staff.userToken ? staff.userToken : token;
 
   const isEditMode = Boolean(payload.caseId && (payload.editKey || isStaffEditor));
+  const isNomination = payload.submissionIntent === "nomination";
   let existingCaseId = null;
   let existingRec = null;
   let isSubmitter = false;
@@ -2333,7 +2334,6 @@ async function handleSubmitOrEditCase(request, baseUrl, token, corsHeaders, env)
   // Only assign workflow status and editKey on initial creation (or allow authenticated staff to update workflow status and assigned individual)
   let generatedEditKey = null;
   if (!isEditMode) {
-    const isNomination = payload.submissionIntent === "nomination";
     caseData[CASE_FIELDS.workflowStatus.nocodbTitle] = isNomination ? "Nomination" : "Submission";
     generatedEditKey = generateSecureKey(16);
     caseData[CASE_FIELDS.editKey.nocodbTitle] = generatedEditKey;

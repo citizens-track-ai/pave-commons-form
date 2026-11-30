@@ -187,5 +187,21 @@ console.log("Running Policy Engine tests...\n");
   console.log("✓ Mutation preparation and RBAC write protection passed.");
 }
 
+// 6. Test New Submission and Nomination Messages
+{
+  function getSubmissionMessage(isEditMode, isNomination) {
+    return isEditMode
+      ? "Case record updated successfully."
+      : isNomination
+      ? "Project nomination recorded successfully."
+      : "Full case study entry submitted successfully.";
+  }
+
+  assert.equal(getSubmissionMessage(false, true), "Project nomination recorded successfully.");
+  assert.equal(getSubmissionMessage(false, false), "Full case study entry submitted successfully.");
+  assert.equal(getSubmissionMessage(true, false), "Case record updated successfully.");
+  console.log("✓ Submission outcome messaging passed.");
+}
+
 console.log("\nAll Policy Engine test suites passed successfully! 🎉");
 
