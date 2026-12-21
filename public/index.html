@@ -18,29 +18,33 @@
 </head>
 
 <body>
-  <div class="container">
-    <header class="app-header">
-      <div class="header-titles">
-        <h1>Public AI Voices &amp; Engagement (PAVE) Case Book</h1>
-        <p class="subtitle">Contribute to the casebook documenting public engagement on AI.</p>
-      </div>
-      <div class="header-right-panel">
-        <nav class="top-header-menu" id="staffAuthBar" aria-label="Top menu">
-          <button type="button" id="topMenuAboutBtn" class="top-menu-link is-active" aria-pressed="true">About</button>
-          <span class="top-menu-divider" aria-hidden="true"></span>
-          <a href="/" id="topMenuNewEntryBtn" class="top-menu-link">New entry</a>
-          <span id="topMenuKanbanDivider" class="top-menu-divider hidden" aria-hidden="true"></span>
-          <a href="/kanban" id="topMenuKanbanBtn" class="top-menu-link hidden" title="View workflow kanban board">Kanban</a>
-          <span class="top-menu-divider" aria-hidden="true"></span>
-          <button type="button" id="staffLoginBtn" class="top-menu-link">Sign in</button>
+  <div class="site-topbar">
+    <div class="site-topbar-inner">
+      <div class="site-topbar-left">
+        <a href="/" class="site-topbar-brand">PAVE Case Book</a>
+        <nav class="site-topbar-nav" id="staffAuthBar" aria-label="Main navigation">
+          <button type="button" id="topMenuAboutBtn" class="topbar-nav-link is-active" aria-pressed="true">About</button>
+          <a href="/" id="topMenuNewEntryBtn" class="topbar-nav-link">New entry</a>
+          <a href="/kanban" id="topMenuKanbanBtn" class="topbar-nav-link hidden" title="Open Admin Workspace">Admin</a>
         </nav>
+      </div>
+      <div class="site-topbar-account">
+        <button type="button" id="staffLoginBtn" class="topbar-signin-btn">Sign in</button>
         <div id="staffActiveBadge" class="staff-active-badge hidden">
           <span class="staff-dot" aria-hidden="true"></span>
           <span id="staffUserLabel">Signed in</span>
+          <span id="staffRolePill" class="topbar-role-pill"></span>
           <span id="clerkUserButton" class="clerk-user-button-slot"></span>
-          <button type="button" id="staffLogoutBtn" class="btn-staff-logout"
-            title="Sign out">Sign out</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <header class="app-header form-page-header">
+      <div class="header-titles">
+        <h1>Public AI Voices &amp; Engagement (PAVE) Case Book</h1>
+        <p class="subtitle">Contribute to the casebook documenting public engagement on AI.</p>
       </div>
     </header>
 

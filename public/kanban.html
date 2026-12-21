@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Workflow Kanban — PAVE Case Book</title>
+  <title>Admin Workspace — PAVE Case Book</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
@@ -20,24 +20,23 @@
       <div class="header-titles">
         <div class="kanban-title-row">
           <h1>PAVE Case Book</h1>
-          <span class="kanban-header-pill">Workflow Kanban</span>
+          <span class="kanban-header-pill">Admin Workspace</span>
         </div>
-        <p class="subtitle">Internal review pipeline and case management dashboard.</p>
+        <p class="subtitle">Internal case pipeline, filterable directory, and reference data management.</p>
       </div>
       <div class="header-right-panel">
         <nav class="top-header-menu" aria-label="Top menu">
           <a href="/" class="top-menu-link">&larr; Case Form</a>
           <span class="top-menu-divider" aria-hidden="true"></span>
           <a href="/" class="top-menu-link">New entry</a>
-          <span class="top-menu-divider" aria-hidden="true"></span>
+          <span id="kanbanAuthDivider" class="top-menu-divider" aria-hidden="true"></span>
           <button type="button" id="kanbanAuthActionBtn" class="top-menu-link">Sign in</button>
         </nav>
         <div id="kanbanStaffBadge" class="staff-active-badge hidden">
           <span class="staff-dot" aria-hidden="true"></span>
           <span id="kanbanUserLabel">Signed in</span>
+          <span id="kanbanRolePill" class="topbar-role-pill"></span>
           <span id="kanbanClerkUserButton" class="clerk-user-button-slot"></span>
-          <button type="button" id="kanbanLogoutBtn" class="btn-staff-logout"
-            title="Sign out of staff session">Sign out</button>
         </div>
       </div>
     </header>
@@ -48,7 +47,7 @@
         <div class="gate-icon" aria-hidden="true">🔒</div>
         <h2>Staff Access Required</h2>
         <p class="gate-description">
-          The Workflow Kanban board is restricted to authorized PAVE editors (<code>pave:editor</code>) and curators
+          The Admin Workspace is restricted to authorized PAVE editors (<code>pave:editor</code>) and curators
           (<code>pave:curator</code>) signed in via Citizens' Track on AI.
         </p>
 
@@ -66,225 +65,835 @@
       </div>
     </main>
 
-    <!-- Main Authenticated Kanban Workspace -->
-    <main id="kanbanWorkspace" class="kanban-workspace hidden" aria-label="Kanban Board View">
-      <!-- Controls Toolbar -->
-      <section class="kanban-toolbar" aria-label="Kanban filters and controls">
-        <div class="toolbar-filter-group">
-          <!-- Search by Title -->
-          <div class="toolbar-search-wrapper">
-            <span class="search-icon" aria-hidden="true">🔍</span>
-            <input type="search" id="kanbanSearchInput" class="kanban-search-input"
-              placeholder="Search cases by title or ID..." aria-label="Search cases by title or ID" />
-            <button type="button" id="kanbanSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear search">&times;</button>
-          </div>
-
-          <!-- Filter by Assigned User -->
-          <div class="toolbar-control-item">
-            <label for="kanbanAssigneeFilter">Assigned to:</label>
-            <select id="kanbanAssigneeFilter" class="kanban-select">
-              <option value="all">All Assignees</option>
-              <option value="me">👤 Assigned to Me</option>
-              <option value="unassigned">Unassigned</option>
-              <optgroup id="kanbanAssigneeOptGroup" label="Team Members">
-                <!-- Dynamically populated -->
-              </optgroup>
-            </select>
-          </div>
-
-          <!-- Filter by Curation Decision -->
-          <div class="toolbar-control-item">
-            <label for="kanbanCurationFilter">Curation:</label>
-            <select id="kanbanCurationFilter" class="kanban-select">
-              <option value="all">All Decisions</option>
-              <option value="Featured Full Case">Featured Full Case</option>
-              <option value="Full Case">Full Case</option>
-              <option value="Mapping Entry">Mapping Entry</option>
-              <option value="Do not include">Do not include</option>
-              <option value="undecided">Undecided / None</option>
-            </select>
-          </div>
-
-          <!-- Sort Select -->
-          <div class="toolbar-control-item">
-            <label for="kanbanSortSelect">Sort by:</label>
-            <select id="kanbanSortSelect" class="kanban-select">
-              <option value="updated-desc" selected>Updated: Newest first</option>
-              <option value="updated-asc">Updated: Oldest first</option>
-              <option value="created-desc">Created: Newest first</option>
-              <option value="created-asc">Created: Oldest first</option>
-              <option value="title-asc">Title: A &rarr; Z</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="toolbar-actions-group">
-          <span id="kanbanStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading cases...</span>
-          <button type="button" id="kanbanLoadMoreBtn" class="btn-toolbar-primary hidden" title="Load remaining completed and archived cases">
-            ⬇ Load more
+    <!-- Main Authenticated Admin Workspace -->
+    <main id="kanbanWorkspace" class="kanban-workspace hidden" aria-label="Admin Workspace">
+      <!-- Accessible Tab Navigation Bar -->
+      <div class="admin-tabs-bar">
+        <div role="tablist" aria-label="Admin workspace views" class="admin-tablist">
+          <button type="button" role="tab" id="tab-kanban" aria-controls="panel-kanban" aria-selected="true"
+            tabindex="0" class="admin-tab">
+            Kanban Board <span class="tab-count-badge" id="tabCountKanban">0</span>
           </button>
-          <button type="button" id="kanbanToggleAllColsBtn" class="btn-toolbar-secondary" title="Collapse or expand all columns">
-            Collapse All
+          <button type="button" role="tab" id="tab-cases" aria-controls="panel-cases" aria-selected="false"
+            tabindex="-1" class="admin-tab">
+            Cases Table <span class="tab-count-badge" id="tabCountCases">0</span>
           </button>
-          <button type="button" id="kanbanExportCsvBtn" class="btn-toolbar-secondary" title="Download all cases as CSV">
-            Export CSV
+          <button type="button" role="tab" id="tab-organisations" aria-controls="panel-organisations"
+            aria-selected="false" tabindex="-1" class="admin-tab">
+            Organisations <span class="tab-count-badge" id="tabCountOrgs">&ndash;</span>
           </button>
-          <button type="button" id="kanbanExportJsonBtn" class="btn-toolbar-secondary" title="Download all cases as JSON">
-            Export JSON
-          </button>
-          <button type="button" id="kanbanRefreshBtn" class="btn-toolbar-secondary" title="Refresh case data">
-            ↻ Refresh
+          <button type="button" role="tab" id="tab-locations" aria-controls="panel-locations"
+            aria-selected="false" tabindex="-1" class="admin-tab">
+            Locations <span class="tab-count-badge" id="tabCountLocs">&ndash;</span>
           </button>
         </div>
-      </section>
+      </div>
 
-      <!-- Kanban Columns Board -->
-      <section class="kanban-board-scroll-area">
-        <div id="kanbanBoard" class="kanban-board">
-          <!-- Column: Nomination -->
-          <div class="kanban-column" data-status="Nomination">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-nomination" aria-hidden="true"></span>
-                <span class="column-title-text">Nomination</span>
-                <span class="column-count-badge" id="count-Nomination">0</span>
-              </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Nomination" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
+      <!-- Shared live region for sortable table announcements -->
+      <div id="adminSortAnnouncer" role="status" class="sr-only"></div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 1: KANBAN BOARD (loads all entries at once)                -->
+      <!-- ================================================================ -->
+      <div id="panel-kanban" role="tabpanel" aria-labelledby="tab-kanban" class="admin-tabpanel">
+        <!-- Controls Toolbar -->
+        <section class="kanban-toolbar" aria-label="Kanban filters and controls">
+          <div class="toolbar-filter-group">
+            <!-- Search by Title, ID, Organisation, or Submitter -->
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="kanbanSearchInput" class="kanban-search-input"
+                placeholder="Search title, ID, org, or submitter..." aria-label="Search cases by title, ID, organisation, or submitter" />
+              <button type="button" id="kanbanSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear search">&times;</button>
             </div>
-            <div class="column-collapsed-strip" data-expand="Nomination" title="Click to expand Nomination column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Nomination</span>
-              <span class="column-count-badge" id="collapsed-count-Nomination">0</span>
+
+            <!-- Filter by Assigned User -->
+            <div class="toolbar-control-item">
+              <label for="kanbanAssigneeFilter">Assigned to:</label>
+              <select id="kanbanAssigneeFilter" class="kanban-select">
+                <option value="all">All Assignees</option>
+                <option value="me">👤 Assigned to Me</option>
+                <option value="unassigned">Unassigned</option>
+                <optgroup id="kanbanAssigneeOptGroup" label="Team Members">
+                  <!-- Dynamically populated -->
+                </optgroup>
+              </select>
             </div>
-            <div class="kanban-cards-list" data-status="Nomination" id="list-Nomination">
-              <!-- Dynamically populated cards -->
+
+            <!-- Filter by Curation Decision -->
+            <div class="toolbar-control-item">
+              <label for="kanbanCurationFilter">Curation:</label>
+              <select id="kanbanCurationFilter" class="kanban-select">
+                <option value="all">All Decisions</option>
+                <option value="Featured Full Case">Featured Full Case</option>
+                <option value="Full Case">Full Case</option>
+                <option value="Mapping Entry">Mapping Entry</option>
+                <option value="Do not include">Do not include</option>
+                <option value="undecided">Undecided / None</option>
+              </select>
+            </div>
+
+            <!-- Sort Select -->
+            <div class="toolbar-control-item">
+              <label for="kanbanSortSelect">Sort by:</label>
+              <select id="kanbanSortSelect" class="kanban-select">
+                <option value="updated-desc" selected>Updated: Newest first</option>
+                <option value="updated-asc">Updated: Oldest first</option>
+                <option value="created-desc">Created: Newest first</option>
+                <option value="created-asc">Created: Oldest first</option>
+                <option value="title-asc">Title: A &rarr; Z</option>
+              </select>
             </div>
           </div>
 
-          <!-- Column: Submission -->
-          <div class="kanban-column" data-status="Submission">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-submission" aria-hidden="true"></span>
-                <span class="column-title-text">Submission</span>
-                <span class="column-count-badge" id="count-Submission">0</span>
+          <div class="toolbar-actions-group">
+            <span id="kanbanStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading cases...</span>
+            <button type="button" id="kanbanToggleAllColsBtn" class="btn-toolbar-secondary" title="Collapse or expand all columns">
+              Collapse All
+            </button>
+            <button type="button" id="kanbanExportCsvBtn" class="btn-toolbar-secondary" title="Download all cases as CSV">
+              Export CSV
+            </button>
+            <button type="button" id="kanbanExportJsonBtn" class="btn-toolbar-secondary" title="Download all cases as JSON">
+              Export JSON
+            </button>
+            <button type="button" id="kanbanRefreshBtn" class="btn-toolbar-secondary" title="Refresh case data">
+              ↻ Refresh
+            </button>
+          </div>
+        </section>
+
+        <!-- Kanban Columns Board -->
+        <section class="kanban-board-scroll-area">
+          <div id="kanbanBoard" class="kanban-board">
+            <!-- Column: Nomination -->
+            <div class="kanban-column" data-status="Nomination">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-nomination" aria-hidden="true"></span>
+                  <span class="column-title-text">Nomination</span>
+                  <span class="column-count-badge" id="count-Nomination">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Nomination" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
               </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Submission" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
+              <div class="column-collapsed-strip" data-expand="Nomination" title="Click to expand Nomination column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Nomination</span>
+                <span class="column-count-badge" id="collapsed-count-Nomination">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Nomination" id="list-Nomination"></div>
             </div>
-            <div class="column-collapsed-strip" data-expand="Submission" title="Click to expand Submission column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Submission</span>
-              <span class="column-count-badge" id="collapsed-count-Submission">0</span>
+
+            <!-- Column: Submission -->
+            <div class="kanban-column" data-status="Submission">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-submission" aria-hidden="true"></span>
+                  <span class="column-title-text">Submission</span>
+                  <span class="column-count-badge" id="count-Submission">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Submission" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Submission" title="Click to expand Submission column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Submission</span>
+                <span class="column-count-badge" id="collapsed-count-Submission">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Submission" id="list-Submission"></div>
             </div>
-            <div class="kanban-cards-list" data-status="Submission" id="list-Submission"></div>
+
+            <!-- Column: Draft -->
+            <div class="kanban-column" data-status="Draft">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-draft" aria-hidden="true"></span>
+                  <span class="column-title-text">Draft</span>
+                  <span class="column-count-badge" id="count-Draft">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Draft" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Draft" title="Click to expand Draft column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Draft</span>
+                <span class="column-count-badge" id="collapsed-count-Draft">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Draft" id="list-Draft"></div>
+            </div>
+
+            <!-- Column: Under Review -->
+            <div class="kanban-column" data-status="Under Review">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-under-review" aria-hidden="true"></span>
+                  <span class="column-title-text">Under Review</span>
+                  <span class="column-count-badge" id="count-Under-Review">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Under Review" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Under Review" title="Click to expand Under Review column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Under Review</span>
+                <span class="column-count-badge" id="collapsed-count-Under-Review">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Under Review" id="list-Under-Review"></div>
+            </div>
+
+            <!-- Column: Completed -->
+            <div class="kanban-column" data-status="Completed">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-completed" aria-hidden="true"></span>
+                  <span class="column-title-text">Completed</span>
+                  <span class="column-count-badge" id="count-Completed">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Completed" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Completed" title="Click to expand Completed column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Completed</span>
+                <span class="column-count-badge" id="collapsed-count-Completed">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Completed" id="list-Completed"></div>
+            </div>
+
+            <!-- Column: Rejected -->
+            <div class="kanban-column" data-status="Rejected">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-rejected" aria-hidden="true"></span>
+                  <span class="column-title-text">Rejected</span>
+                  <span class="column-count-badge" id="count-Rejected">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Rejected" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Rejected" title="Click to expand Rejected column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Rejected</span>
+                <span class="column-count-badge" id="collapsed-count-Rejected">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Rejected" id="list-Rejected"></div>
+            </div>
+
+            <!-- Column: Duplicate -->
+            <div class="kanban-column" data-status="Duplicate">
+              <div class="kanban-column-header">
+                <div class="column-header-title">
+                  <span class="status-indicator status-duplicate" aria-hidden="true"></span>
+                  <span class="column-title-text">Duplicate</span>
+                  <span class="column-count-badge" id="count-Duplicate">0</span>
+                </div>
+                <button type="button" class="btn-toggle-col" data-toggle="Duplicate" title="Toggle column collapse" aria-label="Toggle column collapse">
+                  <span class="toggle-icon">◀</span>
+                </button>
+              </div>
+              <div class="column-collapsed-strip" data-expand="Duplicate" title="Click to expand Duplicate column">
+                <span class="toggle-icon">▶</span>
+                <span class="collapsed-title">Duplicate</span>
+                <span class="column-count-badge" id="collapsed-count-Duplicate">0</span>
+              </div>
+              <div class="kanban-cards-list" data-status="Duplicate" id="list-Duplicate"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 2: CASES TABLE (filterable, sortable, inline workflow)     -->
+      <!-- ================================================================ -->
+      <div id="panel-cases" role="tabpanel" aria-labelledby="tab-cases" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Cases table filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="casesSearchInput" class="kanban-search-input"
+                placeholder="Search title, ID, organisation, or submitter..." aria-label="Search cases table" />
+              <button type="button" id="casesSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear cases search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesStatusFilter">Status:</label>
+              <select id="casesStatusFilter" class="kanban-select">
+                <option value="all">All Statuses</option>
+                <option value="Nomination">Nomination</option>
+                <option value="Submission">Submission</option>
+                <option value="Draft">Draft</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Completed">Completed</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Duplicate">Duplicate</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesAssigneeFilter">Assigned to:</label>
+              <select id="casesAssigneeFilter" class="kanban-select">
+                <option value="all">All Assignees</option>
+                <option value="me">👤 Assigned to Me</option>
+                <option value="unassigned">Unassigned</option>
+                <optgroup id="casesAssigneeOptGroup" label="Team Members"></optgroup>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesCurationFilter">Curation:</label>
+              <select id="casesCurationFilter" class="kanban-select">
+                <option value="all">All Decisions</option>
+                <option value="Featured Full Case">Featured Full Case</option>
+                <option value="Full Case">Full Case</option>
+                <option value="Mapping Entry">Mapping Entry</option>
+                <option value="Do not include">Do not include</option>
+                <option value="undecided">Undecided / None</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesNextActionFilter">Next Action:</label>
+              <select id="casesNextActionFilter" class="kanban-select">
+                <option value="all">All Actions</option>
+                <option value="none">None</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Column: Draft -->
-          <div class="kanban-column" data-status="Draft">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-draft" aria-hidden="true"></span>
-                <span class="column-title-text">Draft</span>
-                <span class="column-count-badge" id="count-Draft">0</span>
-              </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Draft" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
+          <div class="toolbar-actions-group">
+            <span id="casesTableStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading cases...</span>
+            <button type="button" id="casesResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
+            <button type="button" id="casesExportCsvBtn" class="btn-toolbar-secondary">Export CSV</button>
+            <button type="button" id="casesExportJsonBtn" class="btn-toolbar-secondary">Export JSON</button>
+            <button type="button" id="casesRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
+          </div>
+        </section>
+
+        <section class="admin-table-section">
+          <div tabindex="0" role="region" aria-labelledby="casesTableCaption" class="table-wrapper">
+            <table id="casesTable" class="admin-data-table">
+              <caption id="casesTableCaption" class="sr-only">PAVE Case Book Cases</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">ID</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-title">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Project Title</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-status">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Workflow Status</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-curation">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Curation</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-assignee">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Assigned To</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-orgs">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Lead Organisations</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-next-action">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Next Action</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-counts">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Content</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Updated</button>
+                  </th>
+                  <th scope="col" class="col-form-link">Form</th>
+                </tr>
+              </thead>
+              <tbody id="casesTableBody">
+                <tr><td colspan="10" class="table-empty-cell">Loading cases...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 3: ORGANISATIONS TABLE (tabular inline editor)             -->
+      <!-- ================================================================ -->
+      <div id="panel-organisations" role="tabpanel" aria-labelledby="tab-organisations" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Organisations filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="orgsSearchInput" class="kanban-search-input"
+                placeholder="Search name, website, or location..." aria-label="Search organisations" />
+              <button type="button" id="orgsSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear organisations search">&times;</button>
             </div>
-            <div class="column-collapsed-strip" data-expand="Draft" title="Click to expand Draft column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Draft</span>
-              <span class="column-count-badge" id="collapsed-count-Draft">0</span>
+
+            <div class="toolbar-control-item">
+              <label for="orgsTypeFilter">Type:</label>
+              <select id="orgsTypeFilter" class="kanban-select">
+                <option value="all">All Types</option>
+                <option value="Private sector">Private sector</option>
+                <option value="Funder">Funder</option>
+                <option value="Public sector">Public sector</option>
+                <option value="Non-profit">Non-profit</option>
+                <option value="Research">Research</option>
+                <option value="Individual Donor">Individual Donor</option>
+                <option value="none">No Type Set</option>
+              </select>
             </div>
-            <div class="kanban-cards-list" data-status="Draft" id="list-Draft"></div>
+
+            <div class="toolbar-control-item">
+              <label for="orgsQualityFilter">Filter:</label>
+              <select id="orgsQualityFilter" class="kanban-select">
+                <option value="all">All Organisations</option>
+                <option value="missing-website">Missing Website</option>
+                <option value="missing-location">Missing Location</option>
+                <option value="unused">Unused (0 cases)</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Column: Under Review -->
-          <div class="kanban-column" data-status="Under Review">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-under-review" aria-hidden="true"></span>
-                <span class="column-title-text">Under Review</span>
-                <span class="column-count-badge" id="count-Under-Review">0</span>
+          <div class="toolbar-actions-group">
+            <span id="orgsStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
+            <button type="button" id="orgsAddToggleBtn" class="btn-toolbar-primary">+ Add Organisation</button>
+            <button type="button" id="orgsRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
+          </div>
+        </section>
+
+        <!-- Collapsible Inline Add Organisation Form -->
+        <section id="orgsCreatePanel" class="inline-create-panel hidden" aria-label="Add new organisation">
+          <form id="orgsCreateForm" class="inline-create-form">
+            <div class="create-form-grid">
+              <div class="create-field">
+                <label for="newOrgName">Name *</label>
+                <input type="text" id="newOrgName" class="table-inline-input" required placeholder="Organisation name" />
               </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Under Review" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
+              <div class="create-field">
+                <label for="newOrgWebsite">Website</label>
+                <input type="url" id="newOrgWebsite" class="table-inline-input" placeholder="https://example.org" />
+              </div>
+              <div class="create-field">
+                <label for="newOrgLocInput">Main Location</label>
+                <div class="org-single-location-picker" id="newOrgLocPicker">
+                  <div class="selected-tags" id="newOrgLocTags"></div>
+                  <div class="picker-search-box" id="newOrgLocSearchBox">
+                    <input type="text" id="newOrgLocInput" class="table-inline-input"
+                      placeholder="Search or add &amp; geocode location (e.g. London, Nairobi)..."
+                      autocomplete="off" role="combobox" aria-autocomplete="list"
+                      aria-expanded="false" aria-controls="newOrgLocDropdown" />
+                    <div class="search-dropdown hidden" id="newOrgLocDropdown" role="listbox"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="create-field create-field-wide">
+                <span class="create-field-label">Type</span>
+                <div id="newOrgTypes" class="org-type-pills"></div>
+              </div>
             </div>
-            <div class="column-collapsed-strip" data-expand="Under Review" title="Click to expand Under Review column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Under Review</span>
-              <span class="column-count-badge" id="collapsed-count-Under-Review">0</span>
+            <div class="create-form-actions">
+              <span id="newOrgError" class="inline-error-text hidden"></span>
+              <button type="button" id="newOrgCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+              <button type="submit" id="newOrgSubmitBtn" class="btn-toolbar-primary">Create Organisation</button>
             </div>
-            <div class="kanban-cards-list" data-status="Under Review" id="list-Under-Review"></div>
+          </form>
+        </section>
+
+        <section class="admin-table-section">
+          <div tabindex="0" role="region" aria-labelledby="orgsTableCaption" class="table-wrapper">
+            <table id="orgsTable" class="admin-data-table">
+              <caption id="orgsTableCaption" class="sr-only">Organisations Directory</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">ID</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-org-name" aria-sort="ascending">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Name</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-org-website">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Website</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-org-type">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Type</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-org-location">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Main Location</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-counts">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Cases</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-updated">
+                    <button type="button" aria-description="Sortable" commandfor="orgsTable" command="--sort">Updated</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="orgsTableBody">
+                <tr><td colspan="7" class="table-empty-cell">Open this tab to load organisations.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 4: LOCATIONS TABLE (tabular inline editor + geocoder)      -->
+      <!-- ================================================================ -->
+      <div id="panel-locations" role="tabpanel" aria-labelledby="tab-locations" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Locations filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="locsSearchInput" class="kanban-search-input"
+                placeholder="Search location name or country code..." aria-label="Search locations" />
+              <button type="button" id="locsSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear locations search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="locsCountryFilter">Country:</label>
+              <select id="locsCountryFilter" class="kanban-select">
+                <option value="all">All Countries</option>
+                <option value="none">No Country Code</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="locsQualityFilter">Filter:</label>
+              <select id="locsQualityFilter" class="kanban-select">
+                <option value="all">All Locations</option>
+                <option value="missing-coords">Missing Coordinates</option>
+                <option value="missing-country">Missing Country Code</option>
+                <option value="unused">Unused (0 links)</option>
+              </select>
+            </div>
           </div>
 
-          <!-- Column: Completed -->
-          <div class="kanban-column" data-status="Completed">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-completed" aria-hidden="true"></span>
-                <span class="column-title-text">Completed</span>
-                <span class="column-count-badge" id="count-Completed">0</span>
-              </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Completed" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
-            </div>
-            <div class="column-collapsed-strip" data-expand="Completed" title="Click to expand Completed column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Completed</span>
-              <span class="column-count-badge" id="collapsed-count-Completed">0</span>
-            </div>
-            <div class="kanban-cards-list" data-status="Completed" id="list-Completed"></div>
+          <div class="toolbar-actions-group">
+            <span id="locsStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
+            <button type="button" id="locsAddToggleBtn" class="btn-toolbar-primary">+ Add Location</button>
+            <button type="button" id="locsRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
           </div>
+        </section>
 
-          <!-- Column: Rejected -->
-          <div class="kanban-column" data-status="Rejected">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-rejected" aria-hidden="true"></span>
-                <span class="column-title-text">Rejected</span>
-                <span class="column-count-badge" id="count-Rejected">0</span>
+        <!-- Collapsible Inline Add Location Form -->
+        <section id="locsCreatePanel" class="inline-create-panel hidden" aria-label="Add new location">
+          <form id="locsCreateForm" class="inline-create-form">
+            <div class="create-form-grid">
+              <div class="create-field">
+                <label for="newLocName">Name *</label>
+                <input type="text" id="newLocName" class="table-inline-input" required placeholder="e.g. Bristol, UK" />
               </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Rejected" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
+              <div class="create-field create-field-narrow">
+                <label for="newLocCountry">Country Code</label>
+                <input type="text" id="newLocCountry" class="table-inline-input input-cc" maxlength="2" placeholder="GB" />
+              </div>
+              <div class="create-field create-field-narrow">
+                <label for="newLocLat">Latitude</label>
+                <input type="number" step="any" id="newLocLat" class="table-inline-input input-coord" placeholder="51.4545" />
+              </div>
+              <div class="create-field create-field-narrow">
+                <label for="newLocLon">Longitude</label>
+                <input type="number" step="any" id="newLocLon" class="table-inline-input input-coord" placeholder="-2.5879" />
+              </div>
             </div>
-            <div class="column-collapsed-strip" data-expand="Rejected" title="Click to expand Rejected column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Rejected</span>
-              <span class="column-count-badge" id="collapsed-count-Rejected">0</span>
+            <div class="create-form-actions">
+              <span id="newLocError" class="inline-error-text hidden"></span>
+              <button type="button" id="newLocGeocodeBtn" class="btn-toolbar-secondary">🌐 Geocode</button>
+              <button type="button" id="newLocCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+              <button type="submit" id="newLocSubmitBtn" class="btn-toolbar-primary">Create Location</button>
             </div>
-            <div class="kanban-cards-list" data-status="Rejected" id="list-Rejected"></div>
-          </div>
+          </form>
+        </section>
 
-          <!-- Column: Duplicate -->
-          <div class="kanban-column" data-status="Duplicate">
-            <div class="kanban-column-header">
-              <div class="column-header-title">
-                <span class="status-indicator status-duplicate" aria-hidden="true"></span>
-                <span class="column-title-text">Duplicate</span>
-                <span class="column-count-badge" id="count-Duplicate">0</span>
-              </div>
-              <button type="button" class="btn-toggle-col" data-toggle="Duplicate" title="Toggle column collapse" aria-label="Toggle column collapse">
-                <span class="toggle-icon">◀</span>
-              </button>
-            </div>
-            <div class="column-collapsed-strip" data-expand="Duplicate" title="Click to expand Duplicate column">
-              <span class="toggle-icon">▶</span>
-              <span class="collapsed-title">Duplicate</span>
-              <span class="column-count-badge" id="collapsed-count-Duplicate">0</span>
-            </div>
-            <div class="kanban-cards-list" data-status="Duplicate" id="list-Duplicate"></div>
+        <section class="admin-table-section">
+          <div tabindex="0" role="region" aria-labelledby="locsTableCaption" class="table-wrapper">
+            <table id="locsTable" class="admin-data-table">
+              <caption id="locsTableCaption" class="sr-only">Locations Reference Table</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">ID</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-loc-name" aria-sort="ascending">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Name</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-loc-cc">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Country</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-loc-coord">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Latitude</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-loc-coord">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Longitude</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-loc-usage">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Usage</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-updated">
+                    <button type="button" aria-description="Sortable" commandfor="locsTable" command="--sort">Updated</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="locsTableBody">
+                <tr><td colspan="7" class="table-empty-cell">Open this tab to load locations.</td></tr>
+              </tbody>
+            </table>
           </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </main>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 1: Edit Case                                   -->
+    <!-- ================================================================== -->
+    <dialog id="caseEditDialog" class="admin-edit-dialog admin-edit-dialog-wide" closedby="any"
+      aria-labelledby="caseEditDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="caseEditDialogTitle" class="dialog-heading">Edit Case</h1>
+          <span id="caseEditIdBadge" class="card-id-badge"></span>
+        </div>
+        <div class="dialog-header-actions">
+          <a id="caseEditFullFormLink" href="/" target="_blank" rel="noopener noreferrer" class="btn-open-full-form">
+            Open Full Editor &#8599;
+          </a>
+          <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+        </div>
+      </div>
+
+      <form id="caseEditForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="caseEditLoading" class="dialog-banner is-loading hidden" role="status">
+            Loading latest case details...
+          </div>
+          <div id="caseEditError" class="dialog-banner is-error hidden" role="alert"></div>
+
+          <div class="dialog-field">
+            <label for="editCaseTitle">Project Title <span aria-hidden="true">*</span></label>
+            <input type="text" id="editCaseTitle" name="projectTitle" class="table-inline-input" required autofocus />
+          </div>
+
+          <div class="dialog-field">
+            <label for="editCaseUrl">Project URL</label>
+            <input type="url" id="editCaseUrl" name="projectUrl" class="table-inline-input" placeholder="https://..." />
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-3">
+            <div class="dialog-field">
+              <label for="editCaseProjectStatus">Project Status</label>
+              <select id="editCaseProjectStatus" name="projectStatus" class="table-inline-select">
+                <option value="">(Not set)</option>
+                <option value="Planned">Planned</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Complete">Complete</option>
+              </select>
+            </div>
+            <div class="dialog-field">
+              <label for="editCaseStartYear">Start Year</label>
+              <input type="number" id="editCaseStartYear" name="startYear" class="table-inline-input" min="1900" max="2100" placeholder="2025" />
+            </div>
+            <div class="dialog-field">
+              <label for="editCaseEndYear">End Year</label>
+              <input type="number" id="editCaseEndYear" name="endYear" class="table-inline-input" min="1900" max="2100" placeholder="2026" />
+            </div>
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-3">
+            <div class="dialog-field">
+              <label for="editCaseWorkflowStatus">Workflow Status</label>
+              <select id="editCaseWorkflowStatus" name="workflowStatus" class="table-inline-select"></select>
+            </div>
+            <div class="dialog-field">
+              <label for="editCaseCuration">Curation Decision <span id="editCaseCurationHint" class="field-hint hidden">(Curator only)</span></label>
+              <select id="editCaseCuration" name="curationDecision" class="table-inline-select"></select>
+            </div>
+            <div class="dialog-field">
+              <label for="editCaseEngagement">Level of Engagement</label>
+              <select id="editCaseEngagement" name="levelOfEngagement" class="table-inline-select">
+                <option value="">(Not set)</option>
+                <option value="Professional">Professional</option>
+                <option value="Community">Community</option>
+                <option value="National">National</option>
+                <option value="Global">Global</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Assigned To</span>
+            <div id="editCaseAssignees" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Next Action</span>
+            <div id="editCaseNextActions" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editCaseOutreachEmail">Outreach E-mail</label>
+            <input type="email" id="editCaseOutreachEmail" name="outreachEmail" class="table-inline-input" placeholder="contact@example.org" />
+          </div>
+
+          <div class="dialog-field">
+            <div class="dialog-label-with-action">
+              <label for="editCaseJournal">Research Journal Notes</label>
+              <button type="button" id="editCaseAddJournalBtn" class="btn-row-action">+ Add entry</button>
+            </div>
+            <textarea id="editCaseJournal" name="researchJournalNotes" class="table-inline-input dialog-textarea" rows="5" placeholder="Internal research notes and update log..."></textarea>
+          </div>
+
+          <div id="editCaseEditLinkRow" class="dialog-field hidden">
+            <label for="editCaseSubmitterLink">Submitter Edit Link</label>
+            <div class="dialog-copy-row">
+              <input type="text" id="editCaseSubmitterLink" class="table-inline-input" readonly />
+              <button type="button" id="editCaseCopyLinkBtn" class="btn-row-action">Copy</button>
+            </div>
+            <small class="dialog-meta-note">Share this link with the submitter so they can edit their own entry without signing in.</small>
+          </div>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="caseEditDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="caseEditDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="caseEditDirtyMsg">Discard changes</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
+            <button type="submit" id="caseEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 2: Edit Organisation                           -->
+    <!-- ================================================================== -->
+    <dialog id="orgEditDialog" class="admin-edit-dialog" closedby="any"
+      aria-labelledby="orgEditDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="orgEditDialogTitle" class="dialog-heading">Edit Organisation</h1>
+          <span id="orgEditIdBadge" class="card-id-badge"></span>
+        </div>
+        <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <form id="orgEditForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="orgEditError" class="dialog-banner is-error hidden" role="alert"></div>
+
+          <div class="dialog-field">
+            <label for="editOrgName">Name <span aria-hidden="true">*</span></label>
+            <input type="text" id="editOrgName" name="name" class="table-inline-input" required autofocus />
+          </div>
+
+          <div class="dialog-field">
+            <label for="editOrgWebsite">Website</label>
+            <div class="website-cell-wrap">
+              <input type="url" id="editOrgWebsite" name="website" class="table-inline-input" placeholder="https://example.org" />
+              <a id="editOrgWebsiteLink" href="#" target="_blank" rel="noopener noreferrer" class="website-ext-link is-empty" title="Open website">&#8599;</a>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editOrgLocInput">Main Location (Headquarters / City)</label>
+            <div class="org-single-location-picker" id="editOrgLocPicker">
+              <div class="selected-tags" id="editOrgLocTags"></div>
+              <div class="picker-search-box" id="editOrgLocSearchBox">
+                <input type="text" id="editOrgLocInput" class="table-inline-input"
+                  placeholder="Search or add &amp; geocode location (e.g. London, Nairobi)..."
+                  autocomplete="off" role="combobox" aria-autocomplete="list"
+                  aria-expanded="false" aria-controls="editOrgLocDropdown" />
+                <div class="search-dropdown hidden" id="editOrgLocDropdown" role="listbox"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Organisation Type</span>
+            <div id="editOrgTypes" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <p id="editOrgMeta" class="dialog-meta-note"></p>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="orgEditDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="orgEditDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="orgEditDirtyMsg">Discard changes</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
+            <button type="submit" id="orgEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 3: Edit Location                               -->
+    <!-- ================================================================== -->
+    <dialog id="locEditDialog" class="admin-edit-dialog" closedby="any"
+      aria-labelledby="locEditDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="locEditDialogTitle" class="dialog-heading">Edit Location</h1>
+          <span id="locEditIdBadge" class="card-id-badge"></span>
+        </div>
+        <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <form id="locEditForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="locEditError" class="dialog-banner is-error hidden" role="alert"></div>
+
+          <div class="dialog-field">
+            <label for="editLocName">Name <span aria-hidden="true">*</span></label>
+            <input type="text" id="editLocName" name="name" class="table-inline-input" required autofocus />
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-3">
+            <div class="dialog-field">
+              <label for="editLocCountry">Country Code</label>
+              <input type="text" id="editLocCountry" name="countryCode" class="table-inline-input input-cc" maxlength="2" placeholder="GB" />
+            </div>
+            <div class="dialog-field">
+              <label for="editLocLat">Latitude</label>
+              <input type="number" step="any" id="editLocLat" name="latitude" class="table-inline-input" placeholder="51.5074" />
+            </div>
+            <div class="dialog-field">
+              <label for="editLocLon">Longitude</label>
+              <input type="number" step="any" id="editLocLon" name="longitude" class="table-inline-input" placeholder="-0.1278" />
+            </div>
+          </div>
+
+          <div class="dialog-geocode-row">
+            <button type="button" id="editLocGeocodeBtn" class="btn-toolbar-secondary">🌐 Geocode coordinates</button>
+            <span id="editLocGeocodeStatus" class="dialog-meta-note"></span>
+          </div>
+
+          <p id="editLocMeta" class="dialog-meta-note"></p>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="locEditDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="locEditDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="locEditDirtyMsg">Discard changes</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
+            <button type="submit" id="locEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Toast Notification Container -->
     <div id="kanbanToastContainer" class="kanban-toast-container" aria-live="polite"></div>

@@ -979,6 +979,7 @@ function updateStaffAuthUI() {
   const loginBtn = document.getElementById("staffLoginBtn");
   const activeBadge = document.getElementById("staffActiveBadge");
   const userLabel = document.getElementById("staffUserLabel");
+  const rolePill = document.getElementById("staffRolePill");
   const composerAttr = document.getElementById("composerAttribution");
   const orgsSection = document.getElementById("staffOrgsEditorSection");
   const locsSection = document.getElementById("staffLocationsEditorSection");
@@ -986,24 +987,25 @@ function updateStaffAuthUI() {
   const kanbanDivider = document.getElementById("topMenuKanbanDivider");
 
   if (state.staffUser) {
-    if (loginBtn) {
-      loginBtn.textContent = "Sign out";
-      loginBtn.title = "Sign out of staff session";
+    if (loginBtn) loginBtn.classList.add("hidden");
+    if (activeBadge) {
+      activeBadge.classList.remove("hidden");
+      activeBadge.classList.remove("is-no-access");
     }
-    if (activeBadge) activeBadge.classList.remove("hidden");
     if (kanbanBtn) kanbanBtn.classList.remove("hidden");
     if (kanbanDivider) kanbanDivider.classList.remove("hidden");
+    const name = (state.staffUser.displayName || "").trim();
+    const email = (state.staffUser.email || "").trim();
+    const roleLabel = state.isCurator ? "Curator" : "Editor";
+    const fullTitle =
+      name && email && !name.includes(email)
+        ? `${name} (${email}) · ${roleLabel}`
+        : `${name || email || "Signed in"} · ${roleLabel}`;
     if (userLabel) {
-      const name = (state.staffUser.displayName || "").trim();
-      const email = (state.staffUser.email || "").trim();
-      const roleLabel = state.isCurator ? "Curator" : "Editor";
-      const base =
-        name && email && !name.includes(email)
-          ? `${name} (${email})`
-          : name || email || "Signed in";
-      userLabel.textContent = `${base} · ${roleLabel}`;
-      userLabel.title = userLabel.textContent;
+      userLabel.textContent = name || email || "Signed in";
+      userLabel.title = fullTitle;
     }
+    if (rolePill) rolePill.textContent = roleLabel;
     const clerkBtnSlot = document.getElementById("clerkUserButton");
     if (clerkBtnSlot && window.PaveAuth && state.clerkEnabled) {
       window.PaveAuth.mountUserButton(clerkBtnSlot);
@@ -1027,19 +1029,20 @@ function updateStaffAuthUI() {
     }
     applyCuratorPermissionsUI();
   } else if (state.clerkSignedInUser) {
-    if (loginBtn) {
-      loginBtn.textContent = "Sign out";
-      loginBtn.title = "Sign out to switch account";
+    if (loginBtn) loginBtn.classList.add("hidden");
+    if (activeBadge) {
+      activeBadge.classList.remove("hidden");
+      activeBadge.classList.add("is-no-access");
     }
-    if (activeBadge) activeBadge.classList.remove("hidden");
+    const labelBase =
+      (state.clerkSignedInUser.displayName || "").trim() ||
+      (state.clerkSignedInUser.email || "").trim() ||
+      "Signed in";
     if (userLabel) {
-      const labelBase =
-        state.clerkSignedInUser.displayName ||
-        state.clerkSignedInUser.email ||
-        "Signed in";
-      userLabel.textContent = `${labelBase} · No PAVE access`;
+      userLabel.textContent = labelBase;
       userLabel.title = state.clerkNoAccessMessage || "No PAVE editor or curator permission";
     }
+    if (rolePill) rolePill.textContent = "No access";
     const clerkBtnSlot = document.getElementById("clerkUserButton");
     if (clerkBtnSlot && window.PaveAuth && state.clerkEnabled) {
       window.PaveAuth.mountUserButton(clerkBtnSlot);
@@ -1054,12 +1057,17 @@ function updateStaffAuthUI() {
     if (signOffGroup) signOffGroup.classList.add("hidden");
   } else {
     if (loginBtn) {
+      loginBtn.classList.remove("hidden");
       loginBtn.textContent = state.clerkEnabled ? "Sign in" : "Staff sign in";
       loginBtn.title = state.clerkEnabled
         ? "Sign in with Citizens' Track on AI (Clerk)"
         : "Go to staff admin portal";
     }
-    if (activeBadge) activeBadge.classList.add("hidden");
+    if (activeBadge) {
+      activeBadge.classList.add("hidden");
+      activeBadge.classList.remove("is-no-access");
+    }
+    if (rolePill) rolePill.textContent = "";
     if (kanbanBtn) kanbanBtn.classList.add("hidden");
     if (kanbanDivider) kanbanDivider.classList.add("hidden");
     if (orgsSection) orgsSection.classList.add("hidden");

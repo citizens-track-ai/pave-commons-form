@@ -23,10 +23,14 @@ import {
 import { handleFileUpload, handleServeFile } from "./storage/r2.js";
 import {
   searchOrganisations,
+  listAllOrganisations,
+  createOrganisation,
   updateOrganisation,
 } from "./db/organisations.js";
 import {
   searchLocations,
+  listAllLocations,
+  createLocation,
   geocodeLocationName,
   updateLocation,
 } from "./db/locations.js";
@@ -245,6 +249,57 @@ export default {
         const res = await updateLocation(env.DB, body);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, location: res.location }, 200, corsHeaders);
+      }
+
+      // Admin reference-data management endpoints (admin host + staff only)
+      if (url.pathname === "/api/admin/organisations" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const data = await listAllOrganisations(env.DB);
+        return jsonResponse(data, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/organisations" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        const res = await createOrganisation(env.DB, body);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, organisation: res.organisation }, 201, corsHeaders);
+      }
+
+      if (url.pathname === "/api/admin/locations" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const data = await listAllLocations(env.DB);
+        return jsonResponse(data, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/locations" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        const res = await createLocation(env.DB, body);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, location: res.location }, 201, corsHeaders);
       }
 
       // -------------------------------------------------------------------

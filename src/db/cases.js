@@ -305,6 +305,8 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   sql = `
     SELECT c.id, c.project_title, c.workflow_status, c.curation_decision,
+           c.project_status, c.start_year, c.end_year,
+           c.submitter_name, c.outreach_email, c.next_action,
            c.created_at, c.updated_at, c.updated_by_name, c.version, c.edit_key
     FROM cases c
     ${whereSql}
@@ -315,16 +317,40 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
   const casesRes = await db.prepare(sql).bind(...params).all();
   const caseRows = casesRes.results || [];
 
-  // Batch hydrate assignees for all returned cases
+  // Batch hydrate assignees, lead organisations, and linked counts in parallel
+  // using parameterless queries to stay clear of D1's bind-parameter limit.
   const assigneeMap = new Map();
+  const leadOrgMap = new Map();
+  const partCountMap = new Map();
+  const resCountMap = new Map();
+  const msgCountMap = new Map();
+  const commentCountMap = new Map();
+
   if (caseRows.length > 0) {
-    const allAssignRes = await db
-      .prepare(
-        `SELECT ca.case_id, u.clerk_user_id, u.email, u.display_name, u.avatar_url
-         FROM case_assignees ca
-         JOIN users u ON u.clerk_user_id = ca.clerk_user_id`
-      )
-      .all();
+    const [allAssignRes, leadOrgRes, partCountRes, resCountRes, msgCountRes, commentCountRes] =
+      await Promise.all([
+        db
+          .prepare(
+            `SELECT ca.case_id, u.clerk_user_id, u.email, u.display_name, u.avatar_url
+             FROM case_assignees ca
+             JOIN users u ON u.clerk_user_id = ca.clerk_user_id`
+          )
+          .all(),
+        db
+          .prepare(
+            `SELECT co.case_id, o.name
+             FROM case_organisations co
+             JOIN organisations o ON o.id = co.organisation_id
+             WHERE co.role = 'lead'
+             ORDER BY o.name COLLATE NOCASE ASC`
+          )
+          .all(),
+        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_participants GROUP BY case_id").all(),
+        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_resources GROUP BY case_id").all(),
+        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_messages GROUP BY case_id").all(),
+        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_comments GROUP BY case_id").all(),
+      ]);
+
     for (const row of allAssignRes.results || []) {
       const cid = Number(row.case_id);
       if (!assigneeMap.has(cid)) assigneeMap.set(cid, []);
@@ -335,20 +361,44 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
         avatarUrl: row.avatar_url || null,
       });
     }
+    for (const row of leadOrgRes.results || []) {
+      const cid = Number(row.case_id);
+      if (!leadOrgMap.has(cid)) leadOrgMap.set(cid, []);
+      if (row.name) leadOrgMap.get(cid).push(row.name);
+    }
+    for (const row of partCountRes.results || []) partCountMap.set(Number(row.case_id), Number(row.cnt || 0));
+    for (const row of resCountRes.results || []) resCountMap.set(Number(row.case_id), Number(row.cnt || 0));
+    for (const row of msgCountRes.results || []) msgCountMap.set(Number(row.case_id), Number(row.cnt || 0));
+    for (const row of commentCountRes.results || []) commentCountMap.set(Number(row.case_id), Number(row.cnt || 0));
   }
 
-  const mappedCases = caseRows.map((rec) => ({
-    id: Number(rec.id),
-    projectTitle: rec.project_title || "Untitled Case",
-    workflowStatus: rec.workflow_status || "Nomination",
-    curationDecision: rec.curation_decision || null,
-    assignedTo: assigneeMap.get(Number(rec.id)) || [],
-    createdAt: rec.created_at || null,
-    updatedAt: rec.updated_at || null,
-    updatedByName: rec.updated_by_name || null,
-    version: Number(rec.version || 1),
-    editKey: rec.edit_key || null,
-  }));
+  const mappedCases = caseRows.map((rec) => {
+    const cid = Number(rec.id);
+    const parsedNextAction = parseJsonSafe(rec.next_action, []);
+    return {
+      id: cid,
+      projectTitle: rec.project_title || "Untitled Case",
+      workflowStatus: rec.workflow_status || "Nomination",
+      curationDecision: rec.curation_decision || null,
+      projectStatus: rec.project_status || null,
+      startYear: rec.start_year !== null && rec.start_year !== undefined ? Number(rec.start_year) : null,
+      endYear: rec.end_year !== null && rec.end_year !== undefined ? Number(rec.end_year) : null,
+      submitterName: rec.submitter_name || null,
+      outreachEmail: rec.outreach_email || null,
+      nextAction: Array.isArray(parsedNextAction) ? parsedNextAction : [],
+      leadOrganisations: leadOrgMap.get(cid) || [],
+      participantsCount: partCountMap.get(cid) || 0,
+      resourcesCount: resCountMap.get(cid) || 0,
+      messagesCount: msgCountMap.get(cid) || 0,
+      commentsCount: commentCountMap.get(cid) || 0,
+      assignedTo: assigneeMap.get(cid) || [],
+      createdAt: rec.created_at || null,
+      updatedAt: rec.updated_at || null,
+      updatedByName: rec.updated_by_name || null,
+      version: Number(rec.version || 1),
+      editKey: rec.edit_key || null,
+    };
+  });
 
   mappedCases.sort((a, b) => {
     const pA = STATUS_PRIORITY[(a.workflowStatus || "").trim().toLowerCase()] || 99;

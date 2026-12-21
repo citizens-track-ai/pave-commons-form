@@ -4,7 +4,10 @@
  * Fetches GET /api/config once.
  *   - On `form.pavecasebook.org` (`clerkEnabled: false`): zero Clerk JS loaded.
  *   - On `pave.tools.citizens-track.org` (`clerkEnabled: true`): dynamically loads
- *     `@clerk/clerk-js` from Clerk Frontend API and exposes fresh JWT helpers.
+ *     Clerk Core 3 (`@clerk/ui@1` + `@clerk/clerk-js@6`) from Clerk Frontend API
+ *     and exposes fresh JWT helpers.
+ *
+ * DO NOT downgrade `@clerk/clerk-js@6` / `@clerk/ui@1` to Core 2 (`@clerk/clerk-js@5`).
  */
 (function () {
   let configPromise = null;
@@ -44,34 +47,65 @@
     return configPromise;
   }
 
-  function loadClerkScript(frontendApi, publishableKey) {
-    return new Promise((resolve, reject) => {
-      if (window.Clerk) {
-        resolve(window.Clerk);
-        return;
+  function deriveFrontendApi(frontendApi, publishableKey) {
+    const normalized = (frontendApi || "").replace(/\/+$/, "");
+    if (normalized) return normalized;
+    try {
+      const encoded = (publishableKey || "").split("_")[2];
+      if (encoded) {
+        const decoded = atob(encoded).replace(/\$$/, "");
+        if (decoded) return `https://${decoded}`;
       }
-      const existing = document.querySelector("script[data-pave-clerk-js]");
-      if (existing) {
-        existing.addEventListener("load", () => resolve(window.Clerk), { once: true });
-        existing.addEventListener("error", () => reject(new Error("Failed to load Clerk script.")), { once: true });
-        return;
-      }
+    } catch (_) {}
+    return "";
+  }
 
-      const normalizedApi = (frontendApi || "").replace(/\/+$/, "");
-      const scriptUrl = normalizedApi
-        ? `${normalizedApi}/npm/@clerk/clerk-js@5/dist/clerk.browser.js`
-        : "https://cdn.jsdelivr.net/npm/@clerk/clerk-js@5/dist/clerk.browser.js";
+  function loadScriptOnce(src, attrName, extraAttrs = {}) {
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector(`script[${attrName}]`);
+      if (existing) {
+        if (existing.dataset.loaded === "true") {
+          resolve();
+          return;
+        }
+        existing.addEventListener("load", () => resolve(), { once: true });
+        existing.addEventListener("error", () => reject(new Error(`Unable to load ${src}`)), { once: true });
+        return;
+      }
 
       const script = document.createElement("script");
-      script.src = scriptUrl;
+      script.src = src;
       script.async = true;
       script.crossOrigin = "anonymous";
-      script.setAttribute("data-clerk-publishable-key", publishableKey);
-      script.setAttribute("data-pave-clerk-js", "true");
-      script.onload = () => resolve(window.Clerk);
-      script.onerror = () => reject(new Error(`Unable to load Clerk JS from ${scriptUrl}`));
+      script.setAttribute(attrName, "true");
+      for (const [k, v] of Object.entries(extraAttrs)) {
+        script.setAttribute(k, v);
+      }
+      script.onload = () => {
+        script.dataset.loaded = "true";
+        resolve();
+      };
+      script.onerror = () => reject(new Error(`Unable to load ${src}`));
       document.head.appendChild(script);
     });
+  }
+
+  async function loadClerkCore3(frontendApi, publishableKey) {
+    const apiBase = deriveFrontendApi(frontendApi, publishableKey);
+    const uiUrl = apiBase
+      ? `${apiBase}/npm/@clerk/ui@1/dist/ui.browser.js`
+      : "https://cdn.jsdelivr.net/npm/@clerk/ui@1/dist/ui.browser.js";
+    const coreUrl = apiBase
+      ? `${apiBase}/npm/@clerk/clerk-js@6/dist/clerk.browser.js`
+      : "https://cdn.jsdelivr.net/npm/@clerk/clerk-js@6/dist/clerk.browser.js";
+
+    await loadScriptOnce(uiUrl, "data-pave-clerk-ui");
+    if (!window.Clerk) {
+      await loadScriptOnce(coreUrl, "data-pave-clerk-js", {
+        "data-clerk-publishable-key": publishableKey,
+      });
+    }
+    return window.Clerk || null;
   }
 
   async function init() {
@@ -80,11 +114,15 @@
       return { config, clerk: null };
     }
     if (!clerkReadyPromise) {
-      clerkReadyPromise = loadClerkScript(config.clerkFrontendApi, config.clerkPublishableKey)
+      clerkReadyPromise = loadClerkCore3(config.clerkFrontendApi, config.clerkPublishableKey)
         .then(async (clerk) => {
           if (!clerk) return null;
           if (!clerk.loaded) {
-            await clerk.load();
+            await clerk.load(
+              window.__internal_ClerkUICtor
+                ? { ui: { ClerkUI: window.__internal_ClerkUICtor } }
+                : {}
+            );
           }
           return clerk;
         })

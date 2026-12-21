@@ -192,6 +192,128 @@ export async function resolveLocations(db, locationsList) {
   return [...new Set(finalIds.filter(Boolean))];
 }
 
+function parseCoordinate(raw, min, max, label) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { value: null };
+  }
+  const num = Number(raw);
+  if (isNaN(num) || num < min || num > max) {
+    return { error: `${label} must be a number between ${min} and ${max}.` };
+  }
+  return { value: num };
+}
+
+export async function listAllLocations(db) {
+  const [locsRes, caseCountsRes, orgCountsRes, partCountsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, name, latitude, longitude, country_code, created_at, updated_at
+         FROM locations
+         ORDER BY name COLLATE NOCASE ASC`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT location_id, COUNT(DISTINCT case_id) as cnt
+         FROM case_locations
+         GROUP BY location_id`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT location_id, COUNT(DISTINCT organisation_id) as cnt
+         FROM organisation_locations
+         GROUP BY location_id`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT location_id, COUNT(DISTINCT participant_id) as cnt
+         FROM participant_locations
+         GROUP BY location_id`
+      )
+      .all(),
+  ]);
+
+  const caseMap = new Map();
+  const orgMap = new Map();
+  const partMap = new Map();
+  for (const row of caseCountsRes.results || []) caseMap.set(Number(row.location_id), Number(row.cnt || 0));
+  for (const row of orgCountsRes.results || []) orgMap.set(Number(row.location_id), Number(row.cnt || 0));
+  for (const row of partCountsRes.results || []) partMap.set(Number(row.location_id), Number(row.cnt || 0));
+
+  const list = (locsRes.results || []).map((row) => {
+    const formatted = formatLocationRow(row);
+    const caseCount = caseMap.get(formatted.id) || 0;
+    const orgCount = orgMap.get(formatted.id) || 0;
+    const participantCount = partMap.get(formatted.id) || 0;
+    return {
+      ...formatted,
+      caseCount,
+      orgCount,
+      participantCount,
+      totalUsage: caseCount + orgCount + participantCount,
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null,
+    };
+  });
+
+  return { list, totalCount: list.length };
+}
+
+export async function createLocation(db, body) {
+  const name = sanitizeString(body?.name, 200);
+  if (!name) {
+    return { error: "Location name cannot be empty.", status: 400 };
+  }
+
+  const duplicate = await db
+    .prepare("SELECT id FROM locations WHERE name = ? COLLATE NOCASE LIMIT 1")
+    .bind(name)
+    .first();
+  if (duplicate?.id) {
+    return { error: "A location with this name already exists.", status: 409 };
+  }
+
+  const latParsed = parseCoordinate(body?.latitude, -90, 90, "Latitude");
+  if (latParsed.error) return { error: latParsed.error, status: 400 };
+  const lonParsed = parseCoordinate(body?.longitude, -180, 180, "Longitude");
+  if (lonParsed.error) return { error: lonParsed.error, status: 400 };
+
+  const rawCc = sanitizeString(body?.countryCode || "", 10);
+  const countryCode = rawCc ? rawCc.toUpperCase() : null;
+  const now = new Date().toISOString();
+
+  const insertRes = await db
+    .prepare(
+      `INSERT INTO locations (name, latitude, longitude, country_code, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .bind(name, latParsed.value, lonParsed.value, countryCode, now, now)
+    .run();
+
+  const newId = Number(insertRes?.meta?.last_row_id);
+  if (!newId) {
+    return { error: "Failed to create location.", status: 500 };
+  }
+
+  return {
+    location: {
+      id: newId,
+      name,
+      latitude: latParsed.value,
+      longitude: lonParsed.value,
+      countryCode: countryCode || "",
+      caseCount: 0,
+      orgCount: 0,
+      participantCount: 0,
+      totalUsage: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
+}
+
 export async function updateLocation(db, body) {
   const locId = Number(body.id);
   if (!locId || isNaN(locId)) {
@@ -203,17 +325,10 @@ export async function updateLocation(db, body) {
     return { error: "Location name cannot be empty.", status: 400 };
   }
 
-  let latitude =
-    body.latitude !== undefined && body.latitude !== null && body.latitude !== ""
-      ? Number(body.latitude)
-      : null;
-  if (latitude !== null && isNaN(latitude)) latitude = null;
-
-  let longitude =
-    body.longitude !== undefined && body.longitude !== null && body.longitude !== ""
-      ? Number(body.longitude)
-      : null;
-  if (longitude !== null && isNaN(longitude)) longitude = null;
+  const latParsed = parseCoordinate(body.latitude, -90, 90, "Latitude");
+  if (latParsed.error) return { error: latParsed.error, status: 400 };
+  const lonParsed = parseCoordinate(body.longitude, -180, 180, "Longitude");
+  if (lonParsed.error) return { error: lonParsed.error, status: 400 };
 
   const rawCc = sanitizeString(body.countryCode || "", 10);
   const countryCode = rawCc ? rawCc.toUpperCase() : null;
@@ -225,7 +340,7 @@ export async function updateLocation(db, body) {
        SET name = ?, latitude = ?, longitude = ?, country_code = ?, updated_at = ?
        WHERE id = ?`
     )
-    .bind(name, latitude, longitude, countryCode, now, locId)
+    .bind(name, latParsed.value, lonParsed.value, countryCode, now, locId)
     .run();
 
   if (!res?.meta?.changes) {
@@ -236,9 +351,10 @@ export async function updateLocation(db, body) {
     location: {
       id: locId,
       name,
-      latitude,
-      longitude,
+      latitude: latParsed.value,
+      longitude: lonParsed.value,
       countryCode: countryCode || "",
+      updatedAt: now,
     },
   };
 }

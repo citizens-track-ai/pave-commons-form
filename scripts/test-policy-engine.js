@@ -3,6 +3,8 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { CASE_FIELDS, PERMISSION_TIERS } from "../src/schema/caseFields.js";
 import {
   isPermitted,
@@ -224,6 +226,41 @@ console.log("Running Policy Engine & Clerk RBAC tests...\n");
   assert.equal(listOverlap.hasConflict, true);
 
   console.log("✓ Concurrent edit overlap & conflict detection passed.");
+}
+
+// 7. Clerk Core 3 SDK Version Guard (prevents accidental revert to Core 2)
+{
+  const rootDir = path.resolve(process.cwd());
+  const authJs = fs.readFileSync(path.join(rootDir, "public/auth.js"), "utf8");
+  const authJsCode = authJs
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "");
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+
+  assert.match(authJsCode, /@clerk\/ui@1\/dist\/ui\.browser\.js/, "public/auth.js must load @clerk/ui@1 (Clerk Core 3)");
+  assert.match(
+    authJsCode,
+    /@clerk\/clerk-js@6\/dist\/clerk\.browser\.js/,
+    "public/auth.js must load @clerk/clerk-js@6 (Clerk Core 3)"
+  );
+  assert.match(
+    authJsCode,
+    /__internal_ClerkUICtor/,
+    "public/auth.js must pass ClerkUI constructor into clerk.load()"
+  );
+  assert.doesNotMatch(
+    authJsCode,
+    /@clerk\/clerk-js@[45]\b/,
+    "public/auth.js must NOT load outdated Clerk Core 2 (@clerk/clerk-js@5 or @4)"
+  );
+
+  const backendVer = pkgJson.dependencies?.["@clerk/backend"] || "";
+  const majorMatch = backendVer.match(/(\d+)/);
+  assert.ok(
+    majorMatch && Number(majorMatch[1]) >= 3,
+    `package.json @clerk/backend must be >= 3.x (found "${backendVer}")`
+  );
+  console.log("✓ Clerk Core 3 SDK version guard passed.");
 }
 
 console.log("\nAll Policy Engine, Clerk RBAC & Concurrency tests passed! 🎉");

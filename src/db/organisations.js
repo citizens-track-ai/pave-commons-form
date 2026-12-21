@@ -10,14 +10,16 @@ import {
 } from "../utils/sanitize.js";
 import { formatLocationRow, resolveLocations } from "./locations.js";
 
-const ALLOWED_ORG_TYPES = new Set([
+export const ORG_TYPE_OPTIONS = [
   "Private sector",
   "Funder",
   "Public sector",
   "Non-profit",
   "Research",
   "Individual Donor",
-]);
+];
+
+export const ALLOWED_ORG_TYPES = new Set(ORG_TYPE_OPTIONS);
 
 function formatOrgRow(row, locations = []) {
   const types = parseJsonSafe(row.organisation_type, []);
@@ -196,6 +198,137 @@ export async function resolveOrganisations(db, orgsList) {
   return [...new Set(finalIds.filter(Boolean))];
 }
 
+export async function listAllOrganisations(db) {
+  const [orgsRes, locsRes, countsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT id, name, website_address, organisation_type, logo, created_at, updated_at
+         FROM organisations
+         ORDER BY name COLLATE NOCASE ASC`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT ol.organisation_id, l.id, l.name, l.latitude, l.longitude, l.country_code
+         FROM organisation_locations ol
+         JOIN locations l ON l.id = ol.location_id
+         ORDER BY l.name COLLATE NOCASE ASC`
+      )
+      .all(),
+    db
+      .prepare(
+        `SELECT organisation_id, COUNT(DISTINCT case_id) as case_count
+         FROM case_organisations
+         GROUP BY organisation_id`
+      )
+      .all(),
+  ]);
+
+  const locMap = new Map();
+  for (const row of locsRes.results || []) {
+    const oid = Number(row.organisation_id);
+    if (!locMap.has(oid)) locMap.set(oid, []);
+    locMap.get(oid).push(formatLocationRow(row));
+  }
+
+  const caseCountMap = new Map();
+  for (const row of countsRes.results || []) {
+    caseCountMap.set(Number(row.organisation_id), Number(row.case_count || 0));
+  }
+
+  const list = (orgsRes.results || []).map((row) => {
+    const id = Number(row.id);
+    return {
+      ...formatOrgRow(row, locMap.get(id) || []),
+      caseCount: caseCountMap.get(id) || 0,
+      createdAt: row.created_at || null,
+      updatedAt: row.updated_at || null,
+    };
+  });
+
+  return { list, totalCount: list.length };
+}
+
+export async function createOrganisation(db, body) {
+  const name = sanitizeString(body?.name, 200);
+  if (!name) {
+    return { error: "Organisation name cannot be empty.", status: 400 };
+  }
+
+  const rawWeb = sanitizeString(body?.website, 255);
+  if (rawWeb && !isValidHttpUrl(rawWeb)) {
+    return { error: "Website must be a valid http:// or https:// URL.", status: 400 };
+  }
+  const website = rawWeb || null;
+
+  const duplicate = await db
+    .prepare("SELECT id FROM organisations WHERE name = ? COLLATE NOCASE LIMIT 1")
+    .bind(name)
+    .first();
+  if (duplicate?.id) {
+    return { error: "An organisation with this name already exists.", status: 409 };
+  }
+
+  const rawTypes = Array.isArray(body?.type)
+    ? body.type
+    : typeof body?.type === "string" && body.type.trim()
+    ? body.type.split(",").map((s) => s.trim())
+    : [];
+  const types = rawTypes.filter((t) => ALLOWED_ORG_TYPES.has(t));
+  const now = new Date().toISOString();
+
+  const insertRes = await db
+    .prepare(
+      `INSERT INTO organisations (name, website_address, organisation_type, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`
+    )
+    .bind(name, website, JSON.stringify(types), now, now)
+    .run();
+
+  const newOrgId = Number(insertRes?.meta?.last_row_id);
+  if (!newOrgId) {
+    return { error: "Failed to create organisation.", status: 500 };
+  }
+
+  let desiredLocIds = [];
+  if (body?.mainLocation && typeof body.mainLocation === "object") {
+    desiredLocIds = await resolveLocations(db, [body.mainLocation]);
+  } else if (body?.mainLocationId && !isNaN(Number(body.mainLocationId))) {
+    desiredLocIds = [Number(body.mainLocationId)];
+  }
+
+  if (desiredLocIds.length > 0) {
+    await db.batch(
+      desiredLocIds.map((lid) =>
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO organisation_locations (organisation_id, location_id)
+             VALUES (?, ?)`
+          )
+          .bind(newOrgId, lid)
+      )
+    );
+  }
+
+  const orgMap = await getOrganisationsByIds(db, [newOrgId]);
+  const org = orgMap.get(newOrgId) || {
+    id: newOrgId,
+    name,
+    website: website || "",
+    type: types,
+    logo: [],
+    locations: [],
+  };
+  return {
+    organisation: {
+      ...org,
+      caseCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
+}
+
 export async function updateOrganisation(db, body) {
   const orgId = Number(body.id);
   if (!orgId || isNaN(orgId)) {
@@ -208,7 +341,10 @@ export async function updateOrganisation(db, body) {
   }
 
   const rawWeb = sanitizeString(body.website, 255);
-  const website = rawWeb && isValidHttpUrl(rawWeb) ? rawWeb : rawWeb ? null : null;
+  if (rawWeb && !isValidHttpUrl(rawWeb)) {
+    return { error: "Website must be a valid http:// or https:// URL.", status: 400 };
+  }
+  const website = rawWeb || null;
 
   const rawTypes = Array.isArray(body.type)
     ? body.type
@@ -254,5 +390,6 @@ export async function updateOrganisation(db, body) {
   }
 
   const orgMap = await getOrganisationsByIds(db, [orgId]);
-  return { organisation: orgMap.get(orgId) || { id: orgId, name, website: website || "", type: types, locations: [] } };
+  const org = orgMap.get(orgId) || { id: orgId, name, website: website || "", type: types, logo: [], locations: [] };
+  return { organisation: { ...org, updatedAt: now } };
 }

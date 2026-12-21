@@ -12,6 +12,198 @@
 
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { listKanbanCases } from "../src/db/cases.js";
+import {
+  listAllOrganisations,
+  createOrganisation,
+  updateOrganisation,
+} from "../src/db/organisations.js";
+import {
+  listAllLocations,
+  createLocation,
+  updateLocation,
+} from "../src/db/locations.js";
+
+/**
+ * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
+ * so we can test the actual repository functions against the real SQL schema.
+ */
+function createInMemoryD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  const migrationsDir = path.resolve(process.cwd(), "migrations");
+  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql"]) {
+    sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
+  }
+
+  function makeStatement(sql, bound = []) {
+    return {
+      bind(...params) {
+        return makeStatement(sql, params);
+      },
+      async first() {
+        const stmt = sqlite.prepare(sql);
+        const row = stmt.get(...bound);
+        return row === undefined ? null : row;
+      },
+      async all() {
+        const stmt = sqlite.prepare(sql);
+        return { results: stmt.all(...bound), meta: {} };
+      },
+      async run() {
+        const stmt = sqlite.prepare(sql);
+        const info = stmt.run(...bound);
+        return {
+          success: true,
+          meta: {
+            changes: Number(info.changes || 0),
+            last_row_id: Number(info.lastInsertRowid || 0),
+          },
+        };
+      },
+    };
+  }
+
+  return {
+    prepare(sql) {
+      return makeStatement(sql);
+    },
+    async batch(statements) {
+      const results = [];
+      for (const s of statements) {
+        results.push(await s.run());
+      }
+      return results;
+    },
+    raw: sqlite,
+  };
+}
+
+async function runRepositoryTests() {
+  console.log("\nRunning Admin Workspace repository tests (in-memory D1)...");
+  const db = createInMemoryD1();
+
+  // --- Locations: create, duplicate, invalid coords, update, list ---
+  const locBadLat = await createLocation(db, { name: "Bad Lat", latitude: 120, longitude: 0 });
+  assert.equal(locBadLat.status, 400);
+  const locBadLon = await createLocation(db, { name: "Bad Lon", latitude: 50, longitude: -200 });
+  assert.equal(locBadLon.status, 400);
+
+  const locCreated = await createLocation(db, {
+    name: "Bristol, UK",
+    countryCode: "gb",
+    latitude: 51.4545,
+    longitude: -2.5879,
+  });
+  assert.ok(locCreated.location?.id);
+  assert.equal(locCreated.location.countryCode, "GB");
+
+  const locDup = await createLocation(db, { name: "bristol, uk" });
+  assert.equal(locDup.status, 409);
+
+  const locBadUpd = await updateLocation(db, {
+    id: locCreated.location.id,
+    name: "Bristol, UK",
+    latitude: "not-a-number",
+    longitude: -2.5879,
+  });
+  assert.equal(locBadUpd.status, 400);
+
+  const locUpd = await updateLocation(db, {
+    id: locCreated.location.id,
+    name: "Bristol, United Kingdom",
+    countryCode: "GB",
+    latitude: 51.4545,
+    longitude: -2.5879,
+  });
+  assert.equal(locUpd.location.name, "Bristol, United Kingdom");
+
+  // --- Organisations: create, duplicate, invalid website, update, list ---
+  const orgBadUrl = await createOrganisation(db, {
+    name: "Bad URL Org",
+    website: "ftp://invalid.example",
+  });
+  assert.equal(orgBadUrl.status, 400);
+
+  const orgCreated = await createOrganisation(db, {
+    name: "Connected by Data",
+    website: "https://connectedbydata.org",
+    type: ["Non-profit", "InvalidType"],
+    mainLocationId: locCreated.location.id,
+  });
+  assert.ok(orgCreated.organisation?.id);
+  assert.deepEqual(orgCreated.organisation.type, ["Non-profit"]);
+  assert.equal(orgCreated.organisation.locations.length, 1);
+
+  const orgDup = await createOrganisation(db, { name: "connected by data" });
+  assert.equal(orgDup.status, 409);
+
+  const orgBadUpdUrl = await updateOrganisation(db, {
+    id: orgCreated.organisation.id,
+    name: "Connected by Data",
+    website: "javascript:alert(1)",
+    type: ["Non-profit"],
+  });
+  assert.equal(orgBadUpdUrl.status, 400);
+
+  const orgUpd = await updateOrganisation(db, {
+    id: orgCreated.organisation.id,
+    name: "Connected by Data UK",
+    website: "https://connectedbydata.org",
+    type: ["Non-profit", "Research"],
+    mainLocationId: locCreated.location.id,
+  });
+  assert.equal(orgUpd.organisation.name, "Connected by Data UK");
+  assert.deepEqual(orgUpd.organisation.type, ["Non-profit", "Research"]);
+
+  // --- Seed linked case data to verify enriched listKanbanCases & usage counts ---
+  db.raw.exec(`
+    INSERT INTO cases (id, edit_key, project_title, workflow_status, curation_decision, project_status, start_year, end_year, submitter_name, outreach_email, next_action)
+    VALUES
+      (1, 'key111111111111', 'Active Jury', 'Under Review', 'Featured Full Case', 'In Progress', 2025, 2026, 'Alice Smith', 'alice@example.org', '["Follow up","Fact check"]'),
+      (2, 'key222222222222', 'Archived Case', 'Completed', 'Full Case', 'Complete', 2024, 2024, 'Bob Jones', NULL, '[]');
+    INSERT INTO case_organisations (case_id, organisation_id, role) VALUES (1, ${orgCreated.organisation.id}, 'lead');
+    INSERT INTO case_locations (case_id, location_id) VALUES (1, ${locCreated.location.id});
+    INSERT INTO participants (id, group_description) VALUES (1, 'Residents');
+    INSERT INTO case_participants (case_id, participant_id) VALUES (1, 1);
+    INSERT INTO resources (id, title) VALUES (1, 'Final Report');
+    INSERT INTO case_resources (case_id, resource_id) VALUES (1, 1);
+    INSERT INTO messages (id, title, message, type) VALUES (1, 'Rec 1', 'Engage early', 'Recommendation');
+    INSERT INTO case_messages (case_id, message_id) VALUES (1, 1);
+    INSERT INTO case_comments (case_id, author_name, comment) VALUES (1, 'Alice', 'Looks solid');
+  `);
+
+  const board = await listKanbanCases(db, { scope: "all" });
+  assert.equal(board.cases.length, 2);
+  assert.equal(board.hasMore, false);
+  const c1 = board.cases.find((c) => c.id === 1);
+  assert.deepEqual(c1.leadOrganisations, ["Connected by Data UK"]);
+  assert.deepEqual(c1.nextAction, ["Follow up", "Fact check"]);
+  assert.equal(c1.participantsCount, 1);
+  assert.equal(c1.resourcesCount, 1);
+  assert.equal(c1.messagesCount, 1);
+  assert.equal(c1.commentsCount, 1);
+  assert.equal(c1.projectStatus, "In Progress");
+  assert.equal(c1.startYear, 2025);
+  assert.equal(c1.submitterName, "Alice Smith");
+  console.log("✓ Enriched listKanbanCases (scope='all', hasMore=false) passed.");
+
+  const allOrgs = await listAllOrganisations(db);
+  assert.equal(allOrgs.totalCount, 1);
+  assert.equal(allOrgs.list[0].caseCount, 1);
+  assert.equal(allOrgs.list[0].locations[0].name, "Bristol, United Kingdom");
+  console.log("✓ listAllOrganisations, createOrganisation & updateOrganisation passed.");
+
+  const allLocs = await listAllLocations(db);
+  assert.equal(allLocs.totalCount, 1);
+  assert.equal(allLocs.list[0].caseCount, 1);
+  assert.equal(allLocs.list[0].orgCount, 1);
+  assert.equal(allLocs.list[0].participantCount, 0);
+  assert.equal(allLocs.list[0].totalUsage, 2);
+  console.log("✓ listAllLocations, createLocation & updateLocation passed.");
+}
 
 const DB_NAME = "pave-casebook-db";
 
@@ -80,5 +272,7 @@ runSql(`DELETE FROM cases WHERE id = ${cid};`);
 const ftsAfter = runSql(`SELECT rowid FROM cases_fts WHERE rowid = ${cid};`);
 assert.equal(ftsAfter[0].results.length, 0, "FTS5 delete trigger should remove deleted case");
 console.log("✓ Cascade delete & FTS5 delete trigger passed.");
+
+await runRepositoryTests();
 
 console.log("\nAll local D1 integration tests passed! 🎉");
