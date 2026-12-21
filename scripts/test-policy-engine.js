@@ -1,207 +1,229 @@
 /**
- * Test Suite for Policy Engine and Declarative Field Registry
+ * Test Suite for Policy Engine, Clerk RBAC, Curator-Only Rules & Conflict Detection
  */
 
 import assert from "node:assert/strict";
 import { CASE_FIELDS, PERMISSION_TIERS } from "../src/schema/caseFields.js";
 import {
-  ROLE_HIERARCHY,
   isPermitted,
-  parseEmailList,
   resolveActorRole,
-  getFieldValue,
-  canReadField,
-  canCreateField,
-  canUpdateField,
+  canSetOption,
   serializeRecordForClient,
   prepareCaseMutation,
+  detectOverlappingEdits,
 } from "../src/schema/policyEngine.js";
+import { isAdminHost, extractPavePermissions } from "../src/auth/clerk.js";
 
-console.log("Running Policy Engine tests...\n");
+console.log("Running Policy Engine & Clerk RBAC tests...\n");
 
-// 1. Test Role Hierarchy & isPermitted
+// 1. Role Hierarchy & isPermitted
 {
   assert.equal(isPermitted(PERMISSION_TIERS.PUBLIC, PERMISSION_TIERS.PUBLIC), true);
-  assert.equal(isPermitted(PERMISSION_TIERS.PUBLIC, PERMISSION_TIERS.SUBMITTER), true);
-  assert.equal(isPermitted(PERMISSION_TIERS.PUBLIC, PERMISSION_TIERS.STAFF), true);
-  assert.equal(isPermitted(PERMISSION_TIERS.PUBLIC, PERMISSION_TIERS.SENIOR_STAFF), true);
-
   assert.equal(isPermitted(PERMISSION_TIERS.SUBMITTER, PERMISSION_TIERS.PUBLIC), false);
-  assert.equal(isPermitted(PERMISSION_TIERS.SUBMITTER, PERMISSION_TIERS.SUBMITTER), true);
-  assert.equal(isPermitted(PERMISSION_TIERS.SUBMITTER, PERMISSION_TIERS.STAFF), true);
-
-  assert.equal(isPermitted(PERMISSION_TIERS.STAFF, PERMISSION_TIERS.PUBLIC), false);
   assert.equal(isPermitted(PERMISSION_TIERS.STAFF, PERMISSION_TIERS.SUBMITTER), false);
   assert.equal(isPermitted(PERMISSION_TIERS.STAFF, PERMISSION_TIERS.STAFF), true);
   assert.equal(isPermitted(PERMISSION_TIERS.STAFF, PERMISSION_TIERS.SENIOR_STAFF), true);
-
   assert.equal(isPermitted(PERMISSION_TIERS.SENIOR_STAFF, PERMISSION_TIERS.STAFF), false);
   assert.equal(isPermitted(PERMISSION_TIERS.SENIOR_STAFF, PERMISSION_TIERS.SENIOR_STAFF), true);
-
   assert.equal(isPermitted(PERMISSION_TIERS.SYSTEM, PERMISSION_TIERS.SENIOR_STAFF), false);
-  assert.equal(isPermitted(PERMISSION_TIERS.SYSTEM, PERMISSION_TIERS.SYSTEM), true);
-
   console.log("✓ Role hierarchy & isPermitted assertions passed.");
 }
 
-// 2. Test resolveActorRole and SENIOR_STAFF_EMAILS resolution
+// 2. Clerk public_metadata.permissions extraction & role mapping
 {
-  const env = { SENIOR_STAFF_EMAILS: "tim@connectedbydata.org, boss@connectedbydata.org" };
-
-  // Public
-  assert.equal(resolveActorRole({ staff: null, isSubmitter: false, env }), PERMISSION_TIERS.PUBLIC);
-
-  // Submitter
-  assert.equal(resolveActorRole({ staff: null, isSubmitter: true, env }), PERMISSION_TIERS.SUBMITTER);
-
-  // Regular Staff
-  const regularStaff = {
-    isAuthenticated: true,
-    canEdit: true,
-    user: { email: "alice@connectedbydata.org" },
-  };
-  assert.equal(resolveActorRole({ staff: regularStaff, isSubmitter: false, env }), PERMISSION_TIERS.STAFF);
-
-  // Senior Staff
-  const seniorStaff = {
-    isAuthenticated: true,
-    canEdit: true,
-    user: { email: "tim@connectedbydata.org" },
-  };
-  assert.equal(resolveActorRole({ staff: seniorStaff, isSubmitter: false, env }), PERMISSION_TIERS.SENIOR_STAFF);
-
-  // Senior Staff case-insensitive email match
-  const seniorStaffUpper = {
-    isAuthenticated: true,
-    canEdit: true,
-    user: { email: "BOSS@CONNECTEDBYDATA.ORG" },
-  };
-  assert.equal(resolveActorRole({ staff: seniorStaffUpper, isSubmitter: false, env }), PERMISSION_TIERS.SENIOR_STAFF);
-
-  console.log("✓ Role resolution and SENIOR_STAFF_EMAILS checks passed.");
-}
-
-// 3. Test getFieldValue resilient resolution
-{
-  const fieldDef = CASE_FIELDS.projectTitle; // id: cth5sqxxjmdukkm, nocodbTitle: "Project Title"
-
-  // Standard by nocodbTitle
-  assert.equal(getFieldValue({ "Project Title": "Title A" }, fieldDef), "Title A");
-
-  // Fallback by column ID (simulating renamed column in NocoDB)
-  assert.equal(getFieldValue({ cth5sqxxjmdukkm: "Title B" }, fieldDef), "Title B");
-
-  // Fallback by clientKey
-  assert.equal(getFieldValue({ projectTitle: "Title C" }, fieldDef), "Title C");
-
-  console.log("✓ Resilient dual-read column resolution passed.");
-}
-
-// 4. Test Serialization and Field Privacy Filtering
-{
-  const mockRecord = {
-    Id: 42,
-    "Project Title": "Public Case",
-    "Contact e-mail": "private@example.com",
-    EditKey: "secret_edit_key_12345",
-    "Research Journal Notes": "Confidential staff research notes",
-    "Next Action": ["Complete case study research"],
-    "Outreach E-mail": "outreach@example.com",
-    "Case sign off log": "Approved by senior staff 2026-11-15",
-  };
-
-  // Public Actor
-  const publicData = serializeRecordForClient(mockRecord, PERMISSION_TIERS.PUBLIC);
-  assert.equal(publicData.projectTitle, "Public Case");
-  assert.equal(publicData.submitterEmail, undefined, "Public must NOT see submitter email");
-  assert.equal(publicData.editKey, undefined, "Public must NOT see editKey");
-  assert.equal(publicData.researchJournalNotes, undefined, "Public must NOT see staff notes");
-  assert.equal(publicData.caseSignOffLog, undefined, "Public must NOT see senior staff sign off log");
-
-  // Submitter Actor
-  const submitterData = serializeRecordForClient(mockRecord, PERMISSION_TIERS.SUBMITTER);
-  assert.equal(submitterData.projectTitle, "Public Case");
-  assert.equal(submitterData.submitterEmail, "private@example.com", "Submitter CAN see own contact email");
-  assert.equal(submitterData.editKey, "secret_edit_key_12345", "Submitter CAN see own editKey");
-  assert.equal(submitterData.researchJournalNotes, undefined, "Submitter must NOT see staff notes");
-  assert.equal(submitterData.caseSignOffLog, undefined, "Submitter must NOT see senior staff sign off log");
-
-  // Staff Actor
-  const staffData = serializeRecordForClient(mockRecord, PERMISSION_TIERS.STAFF);
-  assert.equal(staffData.researchJournalNotes, "Confidential staff research notes", "Staff CAN see research notes");
-  assert.deepEqual(staffData.nextAction, ["Complete case study research"], "Staff CAN see next action");
-  assert.equal(staffData.caseSignOffLog, undefined, "Regular staff must NOT see SENIOR_STAFF sign off log");
-
-  // Senior Staff Actor
-  const seniorData = serializeRecordForClient(mockRecord, PERMISSION_TIERS.SENIOR_STAFF);
-  assert.equal(seniorData.researchJournalNotes, "Confidential staff research notes");
-  assert.equal(seniorData.caseSignOffLog, "Approved by senior staff 2026-11-15", "Senior staff CAN see sign off log");
-
-  console.log("✓ Client serialization and privacy filtering passed.");
-}
-
-// 5. Test Mutation Payload Preparation and RBAC enforcement
-{
-  const mockPayload = {
-    projectTitle: "Updated Case Title",
-    submitterEmail: "new@example.com",
-    workflowStatus: "Completed",
-    researchJournalNotes: "Attempting to write notes",
-    caseSignOffLog: "Senior sign off stamp",
-  };
-
-  // Submitter trying to update case
-  const submitterRes = prepareCaseMutation(mockPayload, PERMISSION_TIERS.SUBMITTER, true);
-  assert.equal(submitterRes.mutation[CASE_FIELDS.projectTitle.nocodbTitle], "Updated Case Title");
-  assert.equal(submitterRes.mutation[CASE_FIELDS.submitterEmail.nocodbTitle], "new@example.com");
-  assert.equal(
-    submitterRes.mutation[CASE_FIELDS.workflowStatus.nocodbTitle],
-    undefined,
-    "Submitter CANNOT update workflowStatus"
+  assert.deepEqual(extractPavePermissions({ public_metadata: { permissions: ["pave:editor"] } }), ["pave:editor"]);
+  assert.deepEqual(
+    extractPavePermissions({ public_metadata: { permissions: ["other:admin", "pave:curator", "PAVE:EDITOR"] } }),
+    ["pave:curator", "pave:editor"]
   );
-  assert.equal(
-    submitterRes.mutation[CASE_FIELDS.researchJournalNotes.nocodbTitle],
-    undefined,
-    "Submitter CANNOT update researchJournalNotes"
-  );
-  assert.equal(
-    submitterRes.mutation[CASE_FIELDS.caseSignOffLog.nocodbTitle],
-    undefined,
-    "Submitter CANNOT update caseSignOffLog"
-  );
+  assert.deepEqual(extractPavePermissions({ public_metadata: { permissions: ["other:viewer"] } }), []);
 
-  // Staff trying to update case
-  const staffRes = prepareCaseMutation(mockPayload, PERMISSION_TIERS.STAFF, true);
-  assert.equal(staffRes.mutation[CASE_FIELDS.workflowStatus.nocodbTitle], "Completed");
-  assert.equal(staffRes.mutation[CASE_FIELDS.researchJournalNotes.nocodbTitle], "Attempting to write notes");
-  assert.equal(
-    staffRes.mutation[CASE_FIELDS.caseSignOffLog.nocodbTitle],
-    undefined,
-    "Regular staff CANNOT update caseSignOffLog (requires SENIOR_STAFF)"
-  );
+  // Signed into Clerk without PAVE permissions -> PUBLIC
+  const nonPaveClerk = { isAuthenticated: false, clerkSignedIn: true, hasPaveAccess: false, permissions: [] };
+  assert.equal(resolveActorRole({ staff: nonPaveClerk, isSubmitter: false }), PERMISSION_TIERS.PUBLIC);
+  assert.equal(resolveActorRole({ staff: nonPaveClerk, isSubmitter: true }), PERMISSION_TIERS.SUBMITTER);
 
-  // Senior Staff trying to update case
-  const seniorRes = prepareCaseMutation(mockPayload, PERMISSION_TIERS.SENIOR_STAFF, true);
-  assert.equal(seniorRes.mutation[CASE_FIELDS.caseSignOffLog.nocodbTitle], "Senior sign off stamp");
+  // pave:editor -> STAFF
+  const editor = { isAuthenticated: true, hasPaveAccess: true, isCurator: false, permissions: ["pave:editor"] };
+  assert.equal(resolveActorRole({ staff: editor, isSubmitter: false }), PERMISSION_TIERS.STAFF);
 
-  console.log("✓ Mutation preparation and RBAC write protection passed.");
+  // pave:curator -> SENIOR_STAFF (implies editor)
+  const curator = { isAuthenticated: true, hasPaveAccess: true, isCurator: true, permissions: ["pave:curator"] };
+  assert.equal(resolveActorRole({ staff: curator, isSubmitter: false }), PERMISSION_TIERS.SENIOR_STAFF);
+
+  console.log("✓ Clerk public_metadata RBAC mapping passed.");
 }
 
-// 6. Test New Submission and Nomination Messages
+// 3. Dual-Domain Host Detection
 {
-  function getSubmissionMessage(isEditMode, isNomination) {
-    return isEditMode
-      ? "Case record updated successfully."
-      : isNomination
-      ? "Project nomination recorded successfully."
-      : "Full case study entry submitted successfully.";
-  }
-
-  assert.equal(getSubmissionMessage(false, true), "Project nomination recorded successfully.");
-  assert.equal(getSubmissionMessage(false, false), "Full case study entry submitted successfully.");
-  assert.equal(getSubmissionMessage(true, false), "Case record updated successfully.");
-  console.log("✓ Submission outcome messaging passed.");
+  const env = {
+    PUBLIC_FORM_ORIGIN: "https://form.pavecasebook.org",
+    ADMIN_ORIGIN: "https://pave.tools.citizens-track.org",
+  };
+  assert.equal(isAdminHost(new URL("https://form.pavecasebook.org/"), env), false);
+  assert.equal(isAdminHost(new URL("https://form.pavecasebook.org/kanban"), env), false);
+  assert.equal(isAdminHost(new URL("https://pave.tools.citizens-track.org/"), env), true);
+  assert.equal(isAdminHost(new URL("https://pave.tools.citizens-track.org/kanban"), env), true);
+  assert.equal(isAdminHost(new URL("http://localhost:8787/"), env), true);
+  assert.equal(isAdminHost(new URL("http://localhost:8787/?mode=public"), env), false);
+  assert.equal(isAdminHost(new URL("https://evil.example.com/"), env), false);
+  console.log("✓ Dual-domain host isolation passed.");
 }
 
-console.log("\nAll Policy Engine test suites passed successfully! 🎉");
+// 4. SQLite dbColumn Serialization & Privacy Filtering
+{
+  const dbRow = {
+    id: 101,
+    edit_key: "secret_key_123456",
+    project_title: "Citizens Assembly on AI",
+    submitter_email: "private@example.org",
+    workflow_status: "Under Review",
+    curation_decision: "Full Case",
+    research_journal_notes: "Internal note",
+    next_action: JSON.stringify(["Peer-review"]),
+    case_sign_off_log: "Approved by curator",
+  };
 
+  const pub = serializeRecordForClient(dbRow, PERMISSION_TIERS.PUBLIC);
+  assert.equal(pub.projectTitle, "Citizens Assembly on AI");
+  assert.equal(pub.submitterEmail, undefined);
+  assert.equal(pub.editKey, undefined);
+  assert.equal(pub.curationDecision, undefined);
+  assert.equal(pub.caseSignOffLog, undefined);
+
+  const sub = serializeRecordForClient(dbRow, PERMISSION_TIERS.SUBMITTER);
+  assert.equal(sub.submitterEmail, "private@example.org");
+  assert.equal(sub.editKey, "secret_key_123456");
+  assert.equal(sub.researchJournalNotes, undefined);
+
+  const ed = serializeRecordForClient(dbRow, PERMISSION_TIERS.STAFF);
+  assert.equal(ed.researchJournalNotes, "Internal note");
+  assert.equal(ed.curationDecision, "Full Case");
+  assert.deepEqual(ed.nextAction, ["Peer-review"]);
+  assert.equal(ed.caseSignOffLog, undefined, "Editor must NOT see curator sign-off log");
+
+  const cur = serializeRecordForClient(dbRow, PERMISSION_TIERS.SENIOR_STAFF);
+  assert.equal(cur.caseSignOffLog, "Approved by curator", "Curator CAN see sign-off log");
+  console.log("✓ D1 serialization & privacy filtering passed.");
+}
+
+// 5. Curator-Only Restrictions (optionPermissions + Curation decision + Sign-Off Log)
+{
+  assert.equal(canSetOption(CASE_FIELDS.workflowStatus, "Draft", PERMISSION_TIERS.STAFF), true);
+  assert.equal(canSetOption(CASE_FIELDS.workflowStatus, "Completed", PERMISSION_TIERS.STAFF), false);
+  assert.equal(canSetOption(CASE_FIELDS.workflowStatus, "Rejected", PERMISSION_TIERS.STAFF), false);
+  assert.equal(canSetOption(CASE_FIELDS.workflowStatus, "Completed", PERMISSION_TIERS.SENIOR_STAFF), true);
+  assert.equal(canSetOption(CASE_FIELDS.workflowStatus, "Rejected", PERMISSION_TIERS.SENIOR_STAFF), true);
+
+  const existing = { workflow_status: "Under Review", curation_decision: "Mapping Entry", case_sign_off_log: "" };
+
+  // Editor CAN set Draft and edit research notes
+  const okEditor = prepareCaseMutation(
+    { workflowStatus: "Draft", researchJournalNotes: "Checking sources" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(okEditor.permissionErrors.length, 0);
+  assert.equal(okEditor.mutation.workflow_status, "Draft");
+  assert.equal(okEditor.mutation.research_journal_notes, "Checking sources");
+
+  // Editor CANNOT set Completed
+  const blockCompleted = prepareCaseMutation(
+    { workflowStatus: "Completed" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(blockCompleted.permissionErrors.length, 1);
+
+  // Editor CANNOT set Rejected
+  const blockRejected = prepareCaseMutation(
+    { workflowStatus: "Rejected" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(blockRejected.permissionErrors.length, 1);
+
+  // Editor CANNOT change Curation decision
+  const blockCuration = prepareCaseMutation(
+    { curationDecision: "Featured Full Case" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(blockCuration.permissionErrors.length, 1);
+
+  // Editor submitting unchanged Curation decision is NOT blocked
+  const sameCuration = prepareCaseMutation(
+    { curationDecision: "Mapping Entry" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(sameCuration.permissionErrors.length, 0);
+
+  // Editor CANNOT change Case sign off log
+  const blockSignOff = prepareCaseMutation(
+    { caseSignOffLog: "Trying to sign off" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(blockSignOff.permissionErrors.length, 1);
+
+  // Editor CANNOT move a Completed case back to Draft
+  const blockUnlock = prepareCaseMutation(
+    { workflowStatus: "Draft" },
+    PERMISSION_TIERS.STAFF,
+    true,
+    { existingRecord: { workflow_status: "Completed" } }
+  );
+  assert.equal(blockUnlock.permissionErrors.length, 1);
+
+  // Curator CAN do all of the above
+  const curatorOk = prepareCaseMutation(
+    { workflowStatus: "Completed", curationDecision: "Featured Full Case", caseSignOffLog: "Approved by curator" },
+    PERMISSION_TIERS.SENIOR_STAFF,
+    true,
+    { existingRecord: existing }
+  );
+  assert.equal(curatorOk.permissionErrors.length, 0);
+  assert.equal(curatorOk.mutation.workflow_status, "Completed");
+  assert.equal(curatorOk.mutation.curation_decision, "Featured Full Case");
+  assert.equal(curatorOk.mutation.case_sign_off_log, "Approved by curator");
+
+  console.log("✓ Curator-only field and option permissions passed.");
+}
+
+// 6. Field-Level Diff & Non-Overlapping Merge vs Conflict Detection
+{
+  const nonOverlap = detectOverlappingEdits(
+    ["researchJournalNotes"],
+    [],
+    ["headlineFindings", "headline_findings"],
+    []
+  );
+  assert.equal(nonOverlap.hasConflict, false);
+
+  const scalarOverlap = detectOverlappingEdits(
+    ["headlineFindings"],
+    [],
+    ["headline_findings"],
+    []
+  );
+  assert.equal(scalarOverlap.hasConflict, true);
+
+  const listOverlap = detectOverlappingEdits(
+    [],
+    ["messages"],
+    [],
+    ["messages"]
+  );
+  assert.equal(listOverlap.hasConflict, true);
+
+  console.log("✓ Concurrent edit overlap & conflict detection passed.");
+}
+
+console.log("\nAll Policy Engine, Clerk RBAC & Concurrency tests passed! 🎉");

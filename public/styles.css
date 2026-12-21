@@ -4066,3 +4066,58 @@ textarea.rich-textarea {
 
 
 
+
+/* -------------------------------------------------------------
+ * Clerk Auth Slot, Concurrency Conflict Banner & Presence Pill
+ * ------------------------------------------------------------- */
+.clerk-user-button-slot {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.edit-presence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #1e40af;
+  background-color: #dbeafe;
+  border: 1px solid #93c5fd;
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+}
+
+.edit-conflict-banner {
+  margin-top: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  background-color: #fef3c7;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  color: #78350f;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+}
+
+.edit-conflict-text {
+  flex: 1;
+  min-width: 240px;
+}
+
+.edit-conflict-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.curator-only-hint {
+  font-size: 0.76rem;
+  color: #64748b;
+  font-style: italic;
+  margin-left: 0.3rem;
+}

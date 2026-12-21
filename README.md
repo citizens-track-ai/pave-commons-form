@@ -1,149 +1,68 @@
-# PAVE Case Book Form Deployment Guide
+# PAVE Case Book Form & Admin Workspace
 
-This project provides a complete replication of the PAVE Case Book entry form (`u7vQQNPRhpus`) configured to submit directly to your NocoDB database (`p1t9vvz76dbkcv8`), hosted on **Cloudflare Workers**.
-
----
-
-## 1. Architecture & Security Controls
-
-- **Frontend (`public/`)**: Clean, accessible HTML form with responsive layouts, multi-step sections (Nomination vs Full Case study), participant group repeater, and resource manager.
-- **Organisation Search & Deduplication**: Real-time debounced search against NocoDB's `Organisations` table (`mecsh2ykfxm0s2f`). Displays existing matches and dynamically allows adding a new organisation *only* if no exact match exists.
-- **Security Hardening Applied**:
-  - **Filter Injection Prevention (1.B)**: Search queries strip syntax control characters `(`, `)`, `~`, `,`, quotes, and backslashes before reaching NocoDB.
-  - **Enumeration & Scrape Mitigation (1.C)**: Minimum 2 characters required before querying NocoDB. Empty searches are blocked.
-  - **Strict URL Validation (3.B)**: Only `http://` and `https://` schemes are accepted for Project URLs and Resource links (blocking `javascript:`/data URI vectors).
-  - **Payload Limits & Schema Enforcement (3.A)**: 100 KB payload ceiling, bounded array lengths (max 15 participant groups, max 20 resources, max 20 organisations), clamped integer/string bounds.
-  - **Information Disclosure Prevention (3.C)**: Internal database errors, field keys, and stack traces are logged only in Cloudflare console logs; clients receive sanitized, safe responses.
-  - **CORS Handling**: Permissive `Access-Control-Allow-Origin: *` enabled for development and testing.
-  - **Edge Caching**: Search results are cached for 60 seconds via `Cache-Control: public, max-age=60` to reduce unnecessary load on NocoDB.
+This project hosts the **PAVE Case Book** submission form and internal editorial Kanban workspace on **Cloudflare Workers**, backed by **Cloudflare D1 (SQLite)**, **Cloudflare R2** object storage, and **Clerk** authentication (sharing SSO with `tools.citizens-track.org` on the Clerk Free plan).
 
 ---
 
-## 2. Prerequisites
+## 1. Dual-Domain Architecture
 
-1. **Cloudflare Account**: [Sign up for free](https://dash.cloudflare.com/) if you haven't already.
-2. **Node.js**: Node 18+ (Node 26 is installed locally).
-3. **NocoDB API Token**: A scoped token with write permissions to base `p1t9vvz76dbkcv8`.
+A single Cloudflare Worker serves two isolated hostnames:
 
----
+| Hostname | Role | Clerk Loaded? | Staff APIs |
+| :--- | :--- | :---: | :---: |
+| `https://form.pavecasebook.org` | Public nominations, submissions & submitter `editKey` edits | **No** | Blocked (`403`); `/kanban` redirects `302` to admin host |
+| `https://pave.tools.citizens-track.org` | Staff case editor, Stage 8 Workflow tab, Kanban, CSV/JSON exports | **Yes** (shared SSO with `tools.citizens-track.org`) | Protected by Clerk JWT + `public_metadata.permissions` |
 
-## 3. How to Obtain Your NocoDB API Token
-
-1. Log into your NocoDB dashboard: [app.nocodb.com](https://app.nocodb.com).
-2. Go to **Base Settings** -> **API Tokens** for base `p1t9vvz76dbkcv8`.
-3. Create a **Base Scoped API Token** (e.g. named `pave-form-worker`) with Editor/Creator permissions (avoiding Workspace Admin tokens for least privilege).
-4. Copy the generated token string.
-
----
-
-## 4. Local Development
-
-1. Open a terminal in the project directory:
-   ```bash
-   cd /Users/admin/Documents/ConnectedByData/CitizensTrack/PAVE-form
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Create a local environment variables file (`.dev.vars`) for Wrangler:
-   ```bash
-   NOCODB_API_TOKEN=your_nocodb_token_here
-   SENIOR_STAFF_EMAILS=
-   ```
-
-4. Run test suite:
-   ```bash
-   npm test
-   ```
-
-5. Synchronize Schema with NocoDB:
-   ```bash
-   npm run update-schema
-   ```
-
-6. Run the local development server:
-   ```bash
-   npm run dev
-   ```
-   Wrangler will launch a local server (typically at `http://localhost:8787`). You can test the form, search organisations, and test case submissions against NocoDB.
+- **Database (`env.DB`)**: Cloudflare D1 with `FTS5` search (`migrations/0001_initial_schema.sql`, `migrations/0002_indexes_and_fts.sql`).
+- **Storage (`env.UPLOADS`)**: Cloudflare R2, served via `GET /api/files/*` with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, and immutable edge caching.
+- **RBAC (`public_metadata.permissions`)**:
+  - `pave:editor`: Kanban, Stage 8 Workflow tab, comments/history, org/location editing, CSV/JSON exports.
+  - `pave:curator`: All editor permissions **plus** `Curation decision` edits, moving cases to/from `Completed` or `Rejected`, `Case sign off log`, and Clerk user sync.
+- **Concurrency Safeguards**: Optimistic locking (`cases.version` + `409 Conflict` resolution banner), field-level diffs with non-overlapping auto-merge, per-item list deletions, and 30-second Soft Presence heartbeats.
 
 ---
 
-## 5. Security Model, Permissions & Schema Synchronizer
-
-### Role-Based Access Control (RBAC)
-The worker enforces a 5-tier access control engine (`src/schema/policyEngine.js`) across all fields defined in `src/schema/caseFields.js`:
-- `PUBLIC`: Anonymous public users creating new nominations or case submissions.
-- `SUBMITTER`: Users accessing their existing case using their unique 16-character `editKey`.
-- `STAFF`: Authenticated NocoDB team members with base editor access.
-- `SENIOR_STAFF`: Authenticated staff whose email address appears in `SENIOR_STAFF_EMAILS`.
-- `SYSTEM`: Internal server/database-generated properties (`Id`, `CreatedAt`, etc.).
-
-Set `SENIOR_STAFF_EMAILS` as an environment variable in Cloudflare:
-```bash
-npx wrangler secret put SENIOR_STAFF_EMAILS
-# e.g. "tim@connectedbydata.org,director@connectedbydata.org"
-```
-
-### Interactive Schema Synchronizer Tool
-When columns are added or renamed in NocoDB, run the interactive tool to keep the application resilient and update permissions:
+## 2. Local Development & Testing
 
 ```bash
-npm run update-schema
+npm install
+npm test                  # Policy engine, Clerk RBAC, curator rules, conflict logic
+npm run db:migrate:local  # Apply D1 SQL migrations locally
+npm run test:d1           # Verify local D1 schema, FTS5, optimistic lock, presence
+npm run dev               # Start local Worker with D1, R2, and Clerk dev keys
 ```
 
-The tool will:
-- Compare the live database schema against `src/schema/caseFields.js`.
-- Automatically update column titles while preserving all permissions and validation rules.
-- Interactively prompt you to assign Read, Create, and Update permissions (`PUBLIC`, `SUBMITTER`, `STAFF`, `SENIOR_STAFF`, `SYSTEM`) and validation constraints for any new columns.
-- Update choices for single and multi-select codelists automatically.
-
-Options:
-- `npm run update-schema -- --dry-run` to preview differences without writing.
-- `npm run update-schema -- --non-interactive` (or `-y`) for automated CI runs.
+Add `CLERK_SECRET_KEY=sk_test_...` to `.dev.vars` to test signed-in staff flows locally (use `?mode=public` on `http://localhost:8787` to preview public-hostname mode).
 
 ---
 
-## 6. Cloudflare Deployment Instructions
+## 3. Data Exports & Migration Scripts
 
-### Step 5.1: Authenticate with Cloudflare
-If you haven't logged in with Wrangler on this machine yet, run:
-```bash
-npx wrangler login
-```
-
-### Step 5.2: Set the NocoDB API Secret
-Store your NocoDB token as an encrypted Cloudflare secret:
-```bash
-npx wrangler secret put NOCODB_API_TOKEN
-```
-When prompted, paste your NocoDB token and press Enter.
-
-### Step 5.3: Deploy to Cloudflare
-Deploy the Worker and static assets with one command:
-```bash
-npm run deploy
-```
-*(or `npx wrangler deploy`)*
-
-Wrangler will output your live URL, e.g.:
-```text
-Uploaded pave-casebook-form (X.XX sec)
-Deployed pave-casebook-form triggers
-  https://pave-casebook-form.<your-subdomain>.workers.dev
-```
+- **Exports (staff-only)**: `GET /api/export/cases.csv` (RFC 4180 + UTF-8 BOM, Excel formula-injection neutralized) and `GET /api/export/cases.json` (also wired to buttons on the Kanban toolbar).
+- **NocoDB &rarr; D1 + R2 ETL**:
+  ```bash
+  node scripts/migrate-nocodb-to-d1-r2.js --dry-run
+  node scripts/migrate-nocodb-to-d1-r2.js --r2-bucket pave-casebook-uploads-dev --local
+  node scripts/verify-migration.js --local
+  ```
+- **Schema Backups**: `npm run db:export` exports a full `.sql` dump from remote D1.
 
 ---
 
-## 6. Cloudflare Dashboard Security Recommendation (Rate Limiting)
+## 4. Production Deployment & Cutover Checklist
 
-To prevent automated denial-of-service or database spam:
-1. In the Cloudflare Dashboard, navigate to **Security** -> **WAF** -> **Rate Limiting Rules**.
-2. Click **Create rule**:
-   - **Name**: `Protect PAVE Form Submissions`
-   - **Matching expression**: `(http.request.uri.path eq "/api/submit" and http.request.method eq "POST")`
-   - **Rate limit**: e.g. 5 requests per 10 minutes per IP address.
-   - **Action**: Block / Managed Challenge.
+1. In Clerk (`tools.citizens-track.org` production instance):
+   - Add `pave.tools.citizens-track.org` to **DNS & Domains &rarr; Subdomain Allowlist**.
+   - Custom Session Token claims (`public_metadata`, `email`, `full_name`) are configured on both Dev and Prod instances.
+   - Assign `{ "permissions": ["pave:editor", "pave:curator"] }` or `{ "permissions": ["pave:editor"] }` to staff users.
+2. Apply remote D1 migrations:
+   ```bash
+   npm run db:migrate:staging   # staging
+   npm run db:migrate:remote    # production
+   ```
+3. Set Clerk secret keys in Cloudflare:
+   ```bash
+   npx wrangler secret put CLERK_SECRET_KEY --env staging
+   npx wrangler secret put CLERK_SECRET_KEY --env production
+   ```
+4. Rehearse on staging (`npm run deploy:staging`), then perform production ETL (`--remote`) + verify (`scripts/verify-migration.js --remote`) + deploy (`npm run deploy:production`).

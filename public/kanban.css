@@ -791,3 +791,32 @@ body.kanban-page {
   }
 }
 
+
+/* Clerk Gate & No-Access Card */
+.kanban-clerk-signin {
+  display: flex;
+  justify-content: center;
+  margin-top: 1rem;
+}
+
+.kanban-no-access {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #991b1b;
+  font-size: 0.9rem;
+}
+
+.kanban-no-access .gate-actions {
+  margin-top: 1rem;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+}
+
+.kanban-cards-list.curator-locked.drag-over {
+  background-color: #fef2f2;
+  outline: 2px dashed #ef4444;
+}

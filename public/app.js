@@ -4,12 +4,13 @@
  * Multi-stage tabbed navigation with real-time stage completion tick-marks
  */
 
-const STAFF_TOKEN_STORAGE_KEY = "pave_nocodb_staff_token";
+const CURATOR_ONLY_STATUSES = new Set(["Completed", "Rejected"]);
 
 const state = {
   isEditMode: false,
   caseId: null,
   editKey: null,
+  caseVersion: 1,
   workflowStatus: "Submission",
   curationDecision: "",
   submissionIntent: "nomination",
@@ -20,19 +21,33 @@ const state = {
   participants: [],          // Array of participant group objects (including locations: [])
   resources: [],             // Array of resource objects
   messages: [],              // Array of message objects: { id, title, text, type }
+  deletedParticipantIds: [],
+  deletedResourceIds: [],
+  deletedMessageIds: [],
   photosAndImages: [],       // Array of { url, thumbUrl, title }
   methodImage: [],           // Array of { url, thumbUrl, title }
   methodImageCaption: "",
   geographicScope: [],
-  staffToken: null,
-  staffUser: null,           // { id, email, displayName, role }
+  staffUser: null,           // { id, email, displayName, role, isCurator }
   staffCanEdit: false,
+  isCurator: false,
+  clerkSignedInUser: null,   // Set when signed into Clerk without PAVE permissions
+  clerkNoAccessMessage: "",
+  publicFormOrigin: null,
+  adminOrigin: null,
+  clerkEnabled: false,
   assignedTo: [],            // Array of { id, email, displayName }
   assignableUsers: [],       // Array of { id, email, displayName }
-  comments: [],              // Array of NocoDB record comments
-  revisions: [],             // Array of NocoDB record revision audit entries
+  comments: [],
+  revisions: [],
   activityWarning: null,
   activeDrawerTab: "comments",
+  lastSavedCaseFields: null,
+  conflictActive: false,
+  presenceSessionId: (typeof crypto !== "undefined" && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  presenceTimer: null,
 };
 
 window.paveFormState = state;
@@ -506,6 +521,9 @@ async function goToStage(targetStageId, options = {}) {
   if (state.isEditMode && !options.skipAutoSave && previousStageId !== targetStageId) {
     saveEditChanges();
   }
+  if (state.isEditMode && state.staffUser && previousStageId !== targetStageId) {
+    sendPresenceHeartbeat();
+  }
 
   // Show only current stage
   document.querySelectorAll(".form-stage").forEach((panel) => {
@@ -771,80 +789,140 @@ function initAboutLanding() {
 }
 
 /* -------------------------------------------------------------
- * 0. NocoDB Staff Authentication & Comments/History Drawer
+ * 0. Clerk Staff Authentication, Soft Presence & Activity Drawer
  * ------------------------------------------------------------- */
-function getStaffHeaders(extraHeaders = {}) {
-  const headers = { ...extraHeaders };
-  if (state.staffToken) {
-    headers["X-Noco-Token"] = state.staffToken;
+async function getStaffHeaders(extraHeaders = {}) {
+  if (state.clerkEnabled && window.PaveAuth) {
+    return await window.PaveAuth.getAuthHeaders(extraHeaders);
   }
-  return headers;
+  return { ...extraHeaders };
 }
 
-function saveStaffTokenToStorage(token) {
-  try {
-    localStorage.setItem(STAFF_TOKEN_STORAGE_KEY, token);
-  } catch (_) { }
-  try {
-    sessionStorage.setItem(STAFF_TOKEN_STORAGE_KEY, token);
-  } catch (_) { }
-}
-
-function clearStaffTokenFromStorage() {
-  try {
-    localStorage.removeItem(STAFF_TOKEN_STORAGE_KEY);
-  } catch (_) { }
-  try {
-    sessionStorage.removeItem(STAFF_TOKEN_STORAGE_KEY);
-  } catch (_) { }
-}
-
-function getStaffTokenFromStorage() {
-  try {
-    const fromLocal = localStorage.getItem(STAFF_TOKEN_STORAGE_KEY);
-    if (fromLocal) return fromLocal;
-  } catch (_) { }
-  try {
-    const fromSession = sessionStorage.getItem(STAFF_TOKEN_STORAGE_KEY);
-    if (fromSession) {
-      // Migrate existing session token to localStorage so it persists across tabs/reloads
-      try {
-        localStorage.setItem(STAFF_TOKEN_STORAGE_KEY, fromSession);
-      } catch (_) { }
-      return fromSession;
-    }
-  } catch (_) { }
-  return null;
+function getPublicEditUrl(caseId, editKey) {
+  const origin = state.publicFormOrigin || window.location.origin;
+  return `${origin}/?id=${encodeURIComponent(caseId)}&editKey=${encodeURIComponent(editKey)}`;
 }
 
 async function restoreStaffSession() {
-  const savedToken = getStaffTokenFromStorage();
-  if (!savedToken) return;
+  if (!window.PaveAuth) return;
+  const { config, clerk } = await window.PaveAuth.init();
+  state.publicFormOrigin = config?.publicFormOrigin || window.location.origin;
+  state.adminOrigin = config?.adminOrigin || window.location.origin;
+  state.clerkEnabled = Boolean(config?.clerkEnabled);
+
+  updateStaffAuthUI();
+
+  if (!state.clerkEnabled || !clerk?.user) return;
 
   try {
-    const res = await fetch("/api/auth/me", {
-      headers: { "X-Noco-Token": savedToken },
-    });
+    const headers = await getStaffHeaders();
+    const res = await fetch("/api/auth/me", { headers });
     if (res.ok) {
       const data = await res.json();
       if (data.authenticated && data.user) {
-        state.staffToken = savedToken;
         state.staffUser = data.user;
         state.staffCanEdit = Boolean(data.canEdit);
+        state.isCurator = Boolean(data.isCurator);
+        state.clerkSignedInUser = null;
+        state.clerkNoAccessMessage = "";
         if (Array.isArray(data.assignableUsers)) {
           state.assignableUsers = data.assignableUsers;
         }
         updateStaffAuthUI();
-        return;
+      }
+    } else if (res.status === 403) {
+      const data = await res.json().catch(() => ({}));
+      if (data.clerkSignedIn && !data.hasPaveAccess) {
+        state.staffUser = null;
+        state.staffCanEdit = false;
+        state.isCurator = false;
+        state.clerkSignedInUser = data.user || {
+          email: clerk.user?.primaryEmailAddress?.emailAddress || "",
+        };
+        state.clerkNoAccessMessage =
+          data.error ||
+          "Your Clerk account does not have pave:editor or pave:curator access.";
+        updateStaffAuthUI();
       }
     }
-    if (res.status === 401 || res.status === 403) {
-      clearStaffTokenFromStorage();
-    }
   } catch (_) {
-    // Keep stored token if network request failed transiently
+    // Ignore transient network errors
   }
 }
+
+/* Soft Presence Heartbeat (30s interval, paused when tab hidden) */
+function renderPresencePill(activeEditors) {
+  const pill = document.getElementById("editPresencePill");
+  if (!pill) return;
+  if (!Array.isArray(activeEditors) || activeEditors.length === 0) {
+    pill.textContent = "";
+    pill.classList.add("hidden");
+    return;
+  }
+  const names = activeEditors.map((e) => {
+    const stageSuffix = e.activeStage ? ` (${e.activeStage.replace("stage-", "Stage ")})` : "";
+    return `${e.displayName || e.email}${stageSuffix}`;
+  });
+  pill.textContent = `👀 Also viewing: ${names.join(", ")}`;
+  pill.classList.remove("hidden");
+}
+
+async function sendPresenceHeartbeat() {
+  if (!state.isEditMode || !state.caseId || !state.staffUser || document.hidden) return;
+  try {
+    const headers = await getStaffHeaders({ "Content-Type": "application/json" });
+    const res = await fetch("/api/case/presence", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        caseId: state.caseId,
+        sessionId: state.presenceSessionId,
+        activeStage: state.currentStageId,
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      renderPresencePill(data.activeEditors || []);
+    }
+  } catch (_) {}
+}
+
+function startPresenceHeartbeat() {
+  stopPresenceHeartbeat();
+  if (!state.isEditMode || !state.caseId || !state.staffUser) return;
+  sendPresenceHeartbeat();
+  state.presenceTimer = setInterval(sendPresenceHeartbeat, 30000);
+}
+
+function stopPresenceHeartbeat() {
+  if (state.presenceTimer) {
+    clearInterval(state.presenceTimer);
+    state.presenceTimer = null;
+  }
+  renderPresencePill([]);
+}
+
+window.addEventListener("pagehide", () => {
+  if (state.isEditMode && state.caseId && state.staffUser && state.clerkEnabled) {
+    getStaffHeaders({ "Content-Type": "application/json" }).then((headers) => {
+      fetch("/api/case/presence", {
+        method: "DELETE",
+        headers,
+        keepalive: true,
+        body: JSON.stringify({
+          caseId: state.caseId,
+          sessionId: state.presenceSessionId,
+        }),
+      }).catch(() => {});
+    });
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.isEditMode && state.staffUser) {
+    sendPresenceHeartbeat();
+  }
+});
 
 function populateAssignedToSelect() {
   const assignedSelect = document.getElementById("staffAssignedTo");
@@ -918,12 +996,17 @@ function updateStaffAuthUI() {
     if (userLabel) {
       const name = (state.staffUser.displayName || "").trim();
       const email = (state.staffUser.email || "").trim();
-      const labelText =
+      const roleLabel = state.isCurator ? "Curator" : "Editor";
+      const base =
         name && email && !name.includes(email)
           ? `${name} (${email})`
           : name || email || "Signed in";
-      userLabel.textContent = labelText;
-      userLabel.title = labelText;
+      userLabel.textContent = `${base} · ${roleLabel}`;
+      userLabel.title = userLabel.textContent;
+    }
+    const clerkBtnSlot = document.getElementById("clerkUserButton");
+    if (clerkBtnSlot && window.PaveAuth && state.clerkEnabled) {
+      window.PaveAuth.mountUserButton(clerkBtnSlot);
     }
     if (composerAttr) {
       composerAttr.textContent = `Posting as ${state.staffUser.displayName || state.staffUser.email}`;
@@ -942,10 +1025,39 @@ function updateStaffAuthUI() {
       methodImgSection.classList.remove("hidden");
       renderMethodImageUI();
     }
+    applyCuratorPermissionsUI();
+  } else if (state.clerkSignedInUser) {
+    if (loginBtn) {
+      loginBtn.textContent = "Sign out";
+      loginBtn.title = "Sign out to switch account";
+    }
+    if (activeBadge) activeBadge.classList.remove("hidden");
+    if (userLabel) {
+      const labelBase =
+        state.clerkSignedInUser.displayName ||
+        state.clerkSignedInUser.email ||
+        "Signed in";
+      userLabel.textContent = `${labelBase} · No PAVE access`;
+      userLabel.title = state.clerkNoAccessMessage || "No PAVE editor or curator permission";
+    }
+    const clerkBtnSlot = document.getElementById("clerkUserButton");
+    if (clerkBtnSlot && window.PaveAuth && state.clerkEnabled) {
+      window.PaveAuth.mountUserButton(clerkBtnSlot);
+    }
+    if (kanbanBtn) kanbanBtn.classList.add("hidden");
+    if (kanbanDivider) kanbanDivider.classList.add("hidden");
+    if (orgsSection) orgsSection.classList.add("hidden");
+    if (locsSection) locsSection.classList.add("hidden");
+    const methodImgSection = document.getElementById("staffMethodImageSection");
+    if (methodImgSection) methodImgSection.classList.add("hidden");
+    const signOffGroup = document.getElementById("caseSignOffLogGroup");
+    if (signOffGroup) signOffGroup.classList.add("hidden");
   } else {
     if (loginBtn) {
-      loginBtn.textContent = "Sign in";
-      loginBtn.title = "Sign in with NocoDB";
+      loginBtn.textContent = state.clerkEnabled ? "Sign in" : "Staff sign in";
+      loginBtn.title = state.clerkEnabled
+        ? "Sign in with Citizens' Track on AI (Clerk)"
+        : "Go to staff admin portal";
     }
     if (activeBadge) activeBadge.classList.add("hidden");
     if (kanbanBtn) kanbanBtn.classList.add("hidden");
@@ -954,6 +1066,8 @@ function updateStaffAuthUI() {
     if (locsSection) locsSection.classList.add("hidden");
     const methodImgSection = document.getElementById("staffMethodImageSection");
     if (methodImgSection) methodImgSection.classList.add("hidden");
+    const signOffGroup = document.getElementById("caseSignOffLogGroup");
+    if (signOffGroup) signOffGroup.classList.add("hidden");
   }
 
   renderStageTabs();
@@ -963,13 +1077,49 @@ function updateStaffAuthUI() {
   }
 }
 
+function applyCuratorPermissionsUI() {
+  const curationSelect = document.getElementById("staffCurationDecision");
+  const curatorHint = document.getElementById("curatorOnlyHint");
+  const workflowSelect = document.getElementById("staffWorkflowStatus");
+  const signOffGroup = document.getElementById("caseSignOffLogGroup");
+
+  if (curationSelect) {
+    curationSelect.disabled = !state.isCurator;
+    curationSelect.title = state.isCurator
+      ? "Set curation decision"
+      : "Curator permission (pave:curator) required to modify curation status";
+  }
+  if (curatorHint) {
+    curatorHint.classList.toggle("hidden", state.isCurator);
+  }
+  if (workflowSelect) {
+    const currentStatus = workflowSelect.value;
+    const isLockedStatus = !state.isCurator && CURATOR_ONLY_STATUSES.has(currentStatus);
+    workflowSelect.disabled = isLockedStatus;
+    workflowSelect.title = isLockedStatus
+      ? "Curator permission (pave:curator) required to change Completed or Rejected cases"
+      : "";
+    workflowSelect.querySelectorAll("option[data-curator-only='true']").forEach((opt) => {
+      opt.disabled = !state.isCurator && opt.value !== currentStatus;
+    });
+  }
+  if (signOffGroup) {
+    signOffGroup.classList.toggle("hidden", !state.isCurator);
+  }
+}
+
 async function logoutStaff() {
-  state.staffToken = null;
+  stopPresenceHeartbeat();
+  if (state.clerkEnabled && window.PaveAuth) {
+    await window.PaveAuth.signOut();
+  }
   state.staffUser = null;
   state.staffCanEdit = false;
+  state.isCurator = false;
+  state.clerkSignedInUser = null;
+  state.clerkNoAccessMessage = "";
   state.comments = [];
   state.revisions = [];
-  clearStaffTokenFromStorage();
   closeStaffDrawer();
   updateStaffAuthUI();
   await checkEditMode();
@@ -978,11 +1128,6 @@ async function logoutStaff() {
 function initStaffAuthAndDrawer() {
   const loginBtn = document.getElementById("staffLoginBtn");
   const logoutBtn = document.getElementById("staffLogoutBtn");
-  const loginModal = document.getElementById("staffLoginModal");
-  const tokenInput = document.getElementById("staffTokenInput");
-  const cancelLoginBtn = document.getElementById("cancelStaffLoginBtn");
-  const confirmLoginBtn = document.getElementById("confirmStaffLoginBtn");
-  const loginError = document.getElementById("staffLoginError");
 
   const openDrawerBtn = document.getElementById("openDrawerBtn");
   const closeDrawerBtn = document.getElementById("closeDrawerBtn");
@@ -991,73 +1136,20 @@ function initStaffAuthAndDrawer() {
   const tabHistoryBtn = document.getElementById("drawerTabHistoryBtn");
   const commentForm = document.getElementById("drawerCommentForm");
 
-  if (loginBtn && loginModal) {
+  if (loginBtn) {
     loginBtn.addEventListener("click", () => {
-      if (state.staffUser) {
+      if (state.staffUser || state.clerkSignedInUser) {
         logoutStaff();
         return;
       }
-      if (tokenInput) tokenInput.value = "";
-      if (loginError) {
-        loginError.textContent = "";
-        loginError.classList.add("hidden");
-      }
-      loginModal.showModal();
-      setTimeout(() => tokenInput?.focus(), 50);
-    });
-  }
-
-  if (cancelLoginBtn && loginModal) {
-    cancelLoginBtn.addEventListener("click", () => loginModal.close());
-  }
-
-  if (confirmLoginBtn && loginModal) {
-    confirmLoginBtn.addEventListener("click", async () => {
-      const rawToken = (tokenInput?.value || "").trim();
-      if (!rawToken || rawToken.length < 10) {
-        if (loginError) {
-          loginError.textContent = "Please paste a valid NocoDB personal API token.";
-          loginError.classList.remove("hidden");
-        }
+      if (!state.clerkEnabled) {
+        const target = state.caseId
+          ? `${state.adminOrigin || ""}/?id=${encodeURIComponent(state.caseId)}`
+          : `${state.adminOrigin || ""}/kanban`;
+        window.location.href = target;
         return;
       }
-
-      confirmLoginBtn.disabled = true;
-      confirmLoginBtn.textContent = "Verifying...";
-      if (loginError) loginError.classList.add("hidden");
-
-      try {
-        const res = await fetch("/api/auth/me", {
-          headers: { "X-Noco-Token": rawToken },
-        });
-        const data = await res.json();
-
-        if (!res.ok || !data.authenticated) {
-          throw new Error(data.error || "Could not verify NocoDB API token.");
-        }
-
-        state.staffToken = rawToken;
-        state.staffUser = data.user;
-        state.staffCanEdit = Boolean(data.canEdit);
-        if (Array.isArray(data.assignableUsers)) {
-          state.assignableUsers = data.assignableUsers;
-        }
-        saveStaffTokenToStorage(rawToken);
-
-        updateStaffAuthUI();
-        loginModal.close();
-
-        // Re-check edit mode in case we are viewing a Completed case or ?id=... URL
-        await checkEditMode();
-      } catch (err) {
-        if (loginError) {
-          loginError.textContent = err.message;
-          loginError.classList.remove("hidden");
-        }
-      } finally {
-        confirmLoginBtn.disabled = false;
-        confirmLoginBtn.textContent = "Verify & Sign In";
-      }
+      window.PaveAuth?.openSignIn({ fallbackRedirectUrl: window.location.href });
     });
   }
 
@@ -1230,7 +1322,7 @@ function renderDrawerContents() {
 }
 
 async function submitCaseComment() {
-  if (!state.caseId || !state.staffToken) return;
+  if (!state.caseId || !state.staffUser) return;
   const input = document.getElementById("newCommentInput");
   const btn = document.getElementById("postCommentBtn");
   const errEl = document.getElementById("commentSubmitError");
@@ -1247,7 +1339,7 @@ async function submitCaseComment() {
   try {
     const res = await fetch("/api/case/comments", {
       method: "POST",
-      headers: getStaffHeaders({ "Content-Type": "application/json" }),
+      headers: await getStaffHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         caseId: state.caseId,
         comment: commentText,
@@ -1370,7 +1462,7 @@ async function checkEditMode() {
     const url = `/api/case?${queryParts.join("&")}`;
 
     const res = await fetch(url, {
-      headers: getStaffHeaders(),
+      headers: await getStaffHeaders(),
     });
     const data = await res.json();
 
@@ -1389,6 +1481,12 @@ async function checkEditMode() {
     state.isEditMode = true;
     state.caseId = c.id;
     state.editKey = c.editKey || editKey;
+    state.caseVersion = Number(c.version || 1);
+    state.deletedParticipantIds = [];
+    state.deletedResourceIds = [];
+    state.deletedMessageIds = [];
+    state.conflictActive = false;
+    hideConflictBanner();
     state.workflowStatus = c.workflowStatus || "Submission";
     state.assignedTo = Array.isArray(c.assignedTo) ? c.assignedTo : [];
     state.curationDecision = c.curationDecision || "";
@@ -1493,6 +1591,8 @@ async function checkEditMode() {
       setCheckedValues("nextAction", c.nextAction);
       const outreachInput = document.getElementById("outreachEmail");
       if (outreachInput) outreachInput.value = c.outreachEmail || "";
+      const signOffInput = document.getElementById("caseSignOffLog");
+      if (signOffInput) signOffInput.value = c.caseSignOffLog || "";
       updateWorkflowEditLinkUI(c.id, c.editKey || state.editKey);
       if (state.staffCanEdit && workflowRow) {
         workflowRow.classList.remove("hidden");
@@ -1500,12 +1600,15 @@ async function checkEditMode() {
         const curationSelect = document.getElementById("staffCurationDecision");
         if (curationSelect) curationSelect.value = c.curationDecision || "";
         populateAssignedToSelect();
+        applyCuratorPermissionsUI();
       }
       renderDrawerContents();
       renderStaffOrganisationsTable();
       renderStaffLocationsList();
       renderMethodImageUI();
+      startPresenceHeartbeat();
     } else {
+      stopPresenceHeartbeat();
       staffBadge?.classList.add("hidden");
       openDrawerBtn?.classList.add("hidden");
       workflowRow?.classList.add("hidden");
@@ -2052,6 +2155,10 @@ function renderParticipantsList(listEl = document.getElementById("participantsLi
     const removeBtn = card.querySelector(".btn-remove");
     removeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const removedPart = state.participants[idx];
+      if (removedPart?.id && !isNaN(Number(removedPart.id))) {
+        state.deletedParticipantIds.push(Number(removedPart.id));
+      }
       state.participants.splice(idx, 1);
       renderParticipantsList(listEl);
       updateStageProgress();
@@ -2093,7 +2200,7 @@ async function uploadFilesToApi(fileList, category = "resource") {
 
   const res = await fetch(`/api/upload?category=${encodeURIComponent(category)}`, {
     method: "POST",
-    headers: getStaffHeaders(),
+    headers: await getStaffHeaders(),
     body: formData,
   });
 
@@ -2586,7 +2693,7 @@ function renderStaffOrganisationsTable() {
       try {
         const res = await fetch("/api/organisations/update", {
           method: "PATCH",
-          headers: getStaffHeaders({ "Content-Type": "application/json" }),
+          headers: await getStaffHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             id: org.id,
             name: newName,
@@ -2996,7 +3103,7 @@ function renderStaffLocationsList() {
       try {
         const res = await fetch("/api/locations/update", {
           method: "PATCH",
-          headers: getStaffHeaders({ "Content-Type": "application/json" }),
+          headers: await getStaffHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             id: loc.id,
             name: newName,
@@ -3387,6 +3494,10 @@ function renderResourcesList(listEl) {
     const removeBtn = card.querySelector(".btn-remove");
     removeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      const removedRes = state.resources[idx];
+      if (removedRes?.id && !isNaN(Number(removedRes.id))) {
+        state.deletedResourceIds.push(Number(removedRes.id));
+      }
       state.resources.splice(idx, 1);
       renderResourcesList(listEl);
       updateStageProgress();
@@ -3971,8 +4082,7 @@ function updateWorkflowEditLinkUI(caseId, editKey) {
   const effectiveKey = editKey || state.editKey;
 
   if (effectiveId && effectiveKey) {
-    const editUrl = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(effectiveId)}&editKey=${encodeURIComponent(effectiveKey)}`;
-    input.value = editUrl;
+    input.value = getPublicEditUrl(effectiveId, effectiveKey);
     if (copyBtn) copyBtn.disabled = false;
   } else {
     input.value = "";
@@ -4456,6 +4566,10 @@ function renderMessagesTable() {
     btn.addEventListener("click", (e) => {
       const idx = parseInt(e.target.dataset.index, 10);
       if (!isNaN(idx)) {
+        const removedMsg = state.messages[idx];
+        if (removedMsg?.id && !isNaN(Number(removedMsg.id))) {
+          state.deletedMessageIds.push(Number(removedMsg.id));
+        }
         state.messages.splice(idx, 1);
         recalculateAutoTitles();
         renderMessagesTable();
@@ -4570,7 +4684,7 @@ function buildSubmissionPayload(scopes = null) {
     workflowStatus: state.staffCanEdit
       ? document.getElementById("staffWorkflowStatus")?.value || undefined
       : undefined,
-    curationDecision: state.staffCanEdit
+    curationDecision: state.isCurator
       ? document.getElementById("staffCurationDecision")?.value ?? ""
       : undefined,
     assignedTo: state.staffCanEdit
@@ -4588,6 +4702,9 @@ function buildSubmissionPayload(scopes = null) {
     outreachEmail: state.staffCanEdit
       ? (document.getElementById("outreachEmail")?.value || "").trim()
       : undefined,
+    caseSignOffLog: state.isCurator
+      ? (document.getElementById("caseSignOffLog")?.value || "").trim()
+      : undefined,
   };
 
   if (Array.isArray(scopes) && scopes.length > 0) {
@@ -4595,6 +4712,84 @@ function buildSubmissionPayload(scopes = null) {
   }
 
   return payload;
+}
+
+const CASE_SCALAR_DIFF_KEYS = [
+  "submitterName",
+  "submitterEmail",
+  "submitterRoles",
+  "additionalAcknowledgements",
+  "projectTitle",
+  "projectUrl",
+  "projectDescription",
+  "importanceReason",
+  "initiatedMethods",
+  "startYear",
+  "projectStatus",
+  "endYear",
+  "aiForms",
+  "subjectMatter",
+  "projectGoals",
+  "inclusionEfforts",
+  "limitations",
+  "headlineFindings",
+  "aiAssistance",
+  "publishedResources",
+  "photosAvailable",
+  "photosAndImages",
+  "methodImage",
+  "methodImageCaption",
+  "workflowStatus",
+  "curationDecision",
+  "assignedTo",
+  "researchJournalNotes",
+  "nextAction",
+  "outreachEmail",
+  "caseSignOffLog",
+];
+
+function extractComparableCaseFields(p) {
+  const map = {};
+  for (const key of CASE_SCALAR_DIFF_KEYS) {
+    if (p[key] === undefined) continue;
+    if (key === "photosAndImages" || key === "methodImage") {
+      map[key] = JSON.stringify(
+        (p[key] || []).map((img) => ({
+          url: img.url || img.rawUrl || "",
+          key: img.key || "",
+          title: img.title || "",
+        }))
+      );
+    } else if (Array.isArray(p[key])) {
+      map[key] = JSON.stringify(p[key]);
+    } else {
+      map[key] = p[key] === null ? "" : String(p[key]);
+    }
+  }
+  return map;
+}
+
+function showConflictBanner(conflictData) {
+  state.conflictActive = true;
+  const banner = document.getElementById("editConflictBanner");
+  const details = document.getElementById("editConflictDetails");
+  if (details) {
+    const who = conflictData?.updatedByName || "Another user";
+    const when = conflictData?.updatedAt ? formatTimestamp(conflictData.updatedAt) : "just now";
+    const fields =
+      Array.isArray(conflictData?.changedFields) && conflictData.changedFields.length > 0
+        ? ` (changed: ${conflictData.changedFields.slice(0, 6).join(", ")})`
+        : "";
+    details.textContent = `${who} saved this case at ${when}${fields}. Auto-save is paused so no work is lost.`;
+  }
+  if (banner) banner.classList.remove("hidden");
+  updateEditSaveStatusUI("error", "Conflict detected — resolve above");
+}
+
+function hideConflictBanner() {
+  state.conflictActive = false;
+  const banner = document.getElementById("editConflictBanner");
+  if (banner) banner.classList.add("hidden");
 }
 
 function getScopeSnapshots() {
@@ -4637,6 +4832,7 @@ function getScopeSnapshots() {
       researchJournalNotes: p.researchJournalNotes || "",
       nextAction: p.nextAction || [],
       outreachEmail: p.outreachEmail || "",
+      caseSignOffLog: p.caseSignOffLog || "",
     }),
     organisations: JSON.stringify({
       lead: p.leadOrganisations,
@@ -4663,6 +4859,7 @@ function getScopeSnapshots() {
 }
 
 function captureSavedSnapshots(scopes = null) {
+  const fullPayload = buildSubmissionPayload();
   const current = getScopeSnapshots();
   if (Array.isArray(scopes) && scopes.length > 0) {
     scopes.forEach((s) => {
@@ -4670,8 +4867,12 @@ function captureSavedSnapshots(scopes = null) {
         lastSavedSnapshots[s] = current[s];
       }
     });
+    if (scopes.includes("case")) {
+      state.lastSavedCaseFields = extractComparableCaseFields(fullPayload);
+    }
   } else {
     lastSavedSnapshots = current;
+    state.lastSavedCaseFields = extractComparableCaseFields(fullPayload);
   }
 }
 
@@ -4766,6 +4967,10 @@ async function saveEditChanges(options = {}) {
       ? [...new Set([...options.scopes, ...getDirtyScopes()])]
       : getDirtyScopes();
 
+  if (state.conflictActive && !options.forceOverwrite) {
+    return { conflict: true };
+  }
+
   if (!options.force && dirtyScopes.length === 0) {
     updateEditSaveStatusUI("saved");
     return { skipped: true };
@@ -4786,9 +4991,46 @@ async function saveEditChanges(options = {}) {
       ? dirtyScopes
       : ["case", "organisations", "participants", "resources", "messages"];
 
-  const payload = buildSubmissionPayload(scopesToSave);
+  const fullPayload = buildSubmissionPayload(scopesToSave);
 
-  if (!payload.projectTitle) {
+  // Field-level diffing: in edit mode, send ONLY scalar case fields that actually changed
+  const payload = {
+    caseId: state.caseId,
+    editKey: state.editKey,
+    expectedVersion: state.caseVersion,
+    scopes: scopesToSave,
+    ...(options.forceOverwrite ? { forceOverwrite: true } : {}),
+  };
+
+  if (scopesToSave.includes("case")) {
+    const currentFields = extractComparableCaseFields(fullPayload);
+    const prevFields = state.lastSavedCaseFields || {};
+    for (const key of CASE_SCALAR_DIFF_KEYS) {
+      if (fullPayload[key] === undefined) continue;
+      if (options.forceOverwrite || currentFields[key] !== prevFields[key]) {
+        payload[key] = fullPayload[key];
+      }
+    }
+  }
+  if (scopesToSave.includes("organisations")) {
+    payload.leadOrganisations = fullPayload.leadOrganisations;
+    payload.fundingOrganisations = fullPayload.fundingOrganisations;
+    payload.involvedOrganisations = fullPayload.involvedOrganisations;
+  }
+  if (scopesToSave.includes("participants")) {
+    payload.participants = fullPayload.participants;
+    payload.deletedParticipantIds = [...state.deletedParticipantIds];
+  }
+  if (scopesToSave.includes("resources")) {
+    payload.resources = fullPayload.resources;
+    payload.deletedResourceIds = [...state.deletedResourceIds];
+  }
+  if (scopesToSave.includes("messages")) {
+    payload.messages = fullPayload.messages;
+    payload.deletedMessageIds = [...state.deletedMessageIds];
+  }
+
+  if (!fullPayload.projectTitle) {
     updateEditSaveStatusUI("error", "Project Title (Stage 2) is required to save");
     highlightFieldError("projectTitle", "Project Title is required.");
     return { error: "Project Title is required." };
@@ -4812,14 +5054,26 @@ async function saveEditChanges(options = {}) {
   try {
     const res = await fetch("/api/submit", {
       method: "POST",
-      headers: getStaffHeaders({ "Content-Type": "application/json" }),
+      headers: await getStaffHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     });
 
     const result = await res.json();
+    if (res.status === 409 && result.code === "VERSION_CONFLICT") {
+      showConflictBanner(result);
+      return { conflict: true, result };
+    }
     if (!res.ok) {
       throw new Error(result.error || "Could not save changes.");
     }
+
+    hideConflictBanner();
+    if (result.version) {
+      state.caseVersion = Number(result.version);
+    }
+    if (scopesToSave.includes("participants")) state.deletedParticipantIds = [];
+    if (scopesToSave.includes("resources")) state.deletedResourceIds = [];
+    if (scopesToSave.includes("messages")) state.deletedMessageIds = [];
 
     // Sync assigned NocoDB record IDs back into client state so subsequent saves update instead of duplicating
     if (result.syncedData) {
@@ -4871,8 +5125,9 @@ async function saveEditChanges(options = {}) {
 
     // Refresh drawer revision history in background if staff user is signed in
     if (state.staffUser && state.caseId) {
+      const histHeaders = await getStaffHeaders();
       fetch(`/api/case/comments?id=${encodeURIComponent(state.caseId)}`, {
-        headers: getStaffHeaders(),
+        headers: histHeaders,
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((actData) => {
@@ -4919,6 +5174,21 @@ function initEditAutoSaveControls() {
   if (saveNowBtn) {
     saveNowBtn.addEventListener("click", () => {
       saveEditChanges({ force: true });
+    });
+  }
+
+  const conflictReloadBtn = document.getElementById("editConflictReloadBtn");
+  const conflictOverwriteBtn = document.getElementById("editConflictOverwriteBtn");
+  if (conflictReloadBtn) {
+    conflictReloadBtn.addEventListener("click", async () => {
+      hideConflictBanner();
+      await checkEditMode();
+    });
+  }
+  if (conflictOverwriteBtn) {
+    conflictOverwriteBtn.addEventListener("click", async () => {
+      hideConflictBanner();
+      await saveEditChanges({ force: true, forceOverwrite: true });
     });
   }
 
@@ -5026,7 +5296,7 @@ function initFormSubmission() {
 
       const res = await fetch("/api/submit", {
         method: "POST",
-        headers: getStaffHeaders({ "Content-Type": "application/json" }),
+        headers: await getStaffHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
 
@@ -5036,7 +5306,7 @@ function initFormSubmission() {
         throw new Error(result.error || "Submission could not be completed.");
       }
 
-      // New entry created: hide the form and show the dedicated success screen with edit link
+      // New entry created: hide the form and show the dedicated success screen with public edit link
       form.classList.add("hidden");
       const editBanner = document.getElementById("editBanner");
       if (editBanner) editBanner.classList.add("hidden");
@@ -5044,7 +5314,7 @@ function initFormSubmission() {
       if (aboutIntroEl) aboutIntroEl.classList.add("hidden");
 
       const editKey = result.editKey || state.editKey || "";
-      const editUrl = `${window.location.origin}${window.location.pathname}?id=${encodeURIComponent(result.caseId)}&editKey=${encodeURIComponent(editKey)}`;
+      const editUrl = getPublicEditUrl(result.caseId, editKey);
 
       const successScreen = document.getElementById("submissionSuccessScreen");
       if (successScreen) {

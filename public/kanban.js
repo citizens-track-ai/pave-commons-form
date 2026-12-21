@@ -13,9 +13,10 @@
  * - Drag-and-drop & quick-select workflow transitions
  */
 
-const STAFF_TOKEN_STORAGE_KEY = "pave_nocodb_staff_token";
 const COLLAPSED_COLS_STORAGE_KEY = "pave_kanban_collapsed_columns";
 const SORT_PREF_STORAGE_KEY = "pave_kanban_sort_pref";
+
+const CURATOR_ONLY_STATUSES = new Set(["Completed", "Rejected"]);
 
 const WORKFLOW_STATUSES = [
   "Nomination",
@@ -34,6 +35,7 @@ const state = {
   hasMore: false,
   currentUser: null,
   canEdit: false,
+  isCurator: false,
   assignableUsers: [],
   collapsedColumns: new Set(),
   searchTerm: "",
@@ -45,23 +47,8 @@ const state = {
 };
 
 // ============================================================================
-// Storage & Auth Helpers
+// Preference Storage Helpers
 // ============================================================================
-
-function getStaffTokenFromStorage() {
-  try {
-    return (localStorage.getItem(STAFF_TOKEN_STORAGE_KEY) || "").trim();
-  } catch (_) {
-    return "";
-  }
-}
-
-function setStaffTokenToStorage(token) {
-  try {
-    if (token) localStorage.setItem(STAFF_TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(STAFF_TOKEN_STORAGE_KEY);
-  } catch (_) {}
-}
 
 function loadStoredPreferences() {
   try {
@@ -175,28 +162,80 @@ document.addEventListener("DOMContentLoaded", async () => {
   initColumnCollapseEvents();
   initGateFormEvents();
 
-  const token = getStaffTokenFromStorage();
-  if (token) {
-    await fetchAndRenderKanbanData(token, { scope: "active" });
+  if (!window.PaveAuth) {
+    showLoginGate("Auth helper failed to load.");
+    return;
+  }
+
+  const { config, clerk } = await window.PaveAuth.init();
+  const pubLink = document.getElementById("kanbanPublicReturnLink");
+  if (pubLink && config?.publicFormOrigin) {
+    pubLink.href = config.publicFormOrigin;
+  }
+
+  if (!config?.clerkEnabled) {
+    if (config?.adminOrigin && config.adminOrigin !== window.location.origin) {
+      window.location.href = `${config.adminOrigin}/kanban`;
+      return;
+    }
+    showLoginGate("Clerk authentication is not enabled on this host.");
+    return;
+  }
+
+  if (clerk?.user) {
+    await fetchAndRenderKanbanData({ scope: "active" });
   } else {
     showLoginGate();
   }
 });
 
-function showLoginGate() {
+function showLoginGate(errorMsg = "", noAccessUser = null) {
   const gate = document.getElementById("kanbanLoginGate");
   const workspace = document.getElementById("kanbanWorkspace");
   const badge = document.getElementById("kanbanStaffBadge");
   const authBtn = document.getElementById("kanbanAuthActionBtn");
+  const signInContainer = document.getElementById("kanbanClerkSignIn");
+  const noAccessCard = document.getElementById("kanbanNoAccessCard");
+  const noAccessText = document.getElementById("kanbanNoAccessText");
+  const errBox = document.getElementById("kanbanGateError");
 
   if (gate) gate.classList.remove("hidden");
   if (workspace) workspace.classList.add("hidden");
   if (badge) badge.classList.add("hidden");
-  if (authBtn) {
-    authBtn.textContent = "Sign in";
-    authBtn.onclick = () => {
-      document.getElementById("kanbanGateTokenInput")?.focus();
-    };
+
+  if (errBox) {
+    if (errorMsg && !noAccessUser) {
+      errBox.textContent = errorMsg;
+      errBox.classList.remove("hidden");
+    } else {
+      errBox.classList.add("hidden");
+    }
+  }
+
+  if (noAccessUser) {
+    if (signInContainer) signInContainer.classList.add("hidden");
+    if (noAccessCard) noAccessCard.classList.remove("hidden");
+    if (noAccessText) {
+      noAccessText.textContent =
+        errorMsg ||
+        `Signed in as ${noAccessUser.email || noAccessUser.id}, but your account does not have pave:editor or pave:curator access.`;
+    }
+    if (authBtn) {
+      authBtn.textContent = "Sign out";
+      authBtn.onclick = logoutKanban;
+    }
+  } else {
+    if (noAccessCard) noAccessCard.classList.add("hidden");
+    if (signInContainer) {
+      signInContainer.classList.remove("hidden");
+      window.PaveAuth?.mountSignIn(signInContainer, {
+        fallbackRedirectUrl: window.location.href,
+      });
+    }
+    if (authBtn) {
+      authBtn.textContent = "Sign in";
+      authBtn.onclick = () => window.PaveAuth?.openSignIn();
+    }
   }
 }
 
@@ -206,6 +245,7 @@ function showWorkspace() {
   const badge = document.getElementById("kanbanStaffBadge");
   const userLabel = document.getElementById("kanbanUserLabel");
   const authBtn = document.getElementById("kanbanAuthActionBtn");
+  const userBtnSlot = document.getElementById("kanbanClerkUserButton");
 
   if (gate) gate.classList.add("hidden");
   if (workspace) workspace.classList.remove("hidden");
@@ -214,9 +254,14 @@ function showWorkspace() {
   if (state.currentUser && userLabel) {
     const name = (state.currentUser.displayName || "").trim();
     const email = (state.currentUser.email || "").trim();
-    const label = name && email && !name.includes(email) ? `${name} (${email})` : name || email || "Signed in";
-    userLabel.textContent = label;
-    userLabel.title = label;
+    const roleTag = state.isCurator ? "Curator" : "Editor";
+    const base = name && email && !name.includes(email) ? `${name} (${email})` : name || email || "Signed in";
+    userLabel.textContent = `${base} · ${roleTag}`;
+    userLabel.title = userLabel.textContent;
+  }
+
+  if (userBtnSlot && window.PaveAuth) {
+    window.PaveAuth.mountUserButton(userBtnSlot);
   }
 
   if (authBtn) {
@@ -225,101 +270,44 @@ function showWorkspace() {
   }
 }
 
-function logoutKanban() {
-  setStaffTokenToStorage(null);
+async function logoutKanban() {
+  await window.PaveAuth?.signOut();
   state.currentUser = null;
   state.canEdit = false;
+  state.isCurator = false;
   state.cases = [];
   showLoginGate();
   showToast("You have been signed out.", "info");
 }
 
 function initGateFormEvents() {
-  const form = document.getElementById("kanbanGateLoginForm");
-  const input = document.getElementById("kanbanGateTokenInput");
-  const btn = document.getElementById("kanbanGateLoginBtn");
-  const errBox = document.getElementById("kanbanGateError");
   const logoutBtn = document.getElementById("kanbanLogoutBtn");
-
-  if (logoutBtn) {
-    logoutBtn.addEventListener("click", logoutKanban);
-  }
-
-  if (btn && input) {
-    btn.addEventListener("click", async () => {
-      const token = (input.value || "").trim();
-      if (!token) {
-        if (errBox) {
-          errBox.textContent = "Please enter your NocoDB API token.";
-          errBox.classList.remove("hidden");
-        }
-        return;
-      }
-
-      btn.disabled = true;
-      btn.textContent = "Verifying...";
-      if (errBox) errBox.classList.add("hidden");
-
-      try {
-        const authRes = await fetch("/api/auth/me", {
-          headers: { "X-Noco-Token": token },
-        });
-
-        if (!authRes.ok) {
-          const errData = await authRes.json().catch(() => ({}));
-          throw new Error(errData.error || "Invalid token or insufficient base access.");
-        }
-
-        const authData = await authRes.json();
-        if (!authData.authenticated || !authData.user) {
-          throw new Error("User authentication failed.");
-        }
-
-        setStaffTokenToStorage(token);
-        input.value = "";
-        await fetchAndRenderKanbanData(token, { scope: "active" });
-        showToast(`Welcome, ${authData.user.displayName || authData.user.email}!`, "success");
-      } catch (err) {
-        if (errBox) {
-          errBox.textContent = err.message || "Failed to authenticate with NocoDB.";
-          errBox.classList.remove("hidden");
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Verify & Sign In";
-      }
-    });
-
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        btn.click();
-      }
-    });
-  }
+  const noAccessOutBtn = document.getElementById("kanbanNoAccessSignOutBtn");
+  if (logoutBtn) logoutBtn.addEventListener("click", logoutKanban);
+  if (noAccessOutBtn) noAccessOutBtn.addEventListener("click", logoutKanban);
 }
 
 // ============================================================================
 // Data Loading & API Calls
 // ============================================================================
 
-async function fetchAndRenderKanbanData(token, options = {}) {
+async function fetchAndRenderKanbanData(options = {}) {
   const scope = options.scope || "active";
   state.isLoading = true;
   updateStatsBadge();
 
   try {
+    const headers = await window.PaveAuth.getAuthHeaders();
     const res = await fetch(`/api/kanban/cases?scope=${encodeURIComponent(scope)}`, {
-      headers: { "X-Noco-Token": token },
+      headers,
     });
 
     if (res.status === 401 || res.status === 403) {
-      setStaffTokenToStorage(null);
-      showLoginGate();
-      const errBox = document.getElementById("kanbanGateError");
-      if (errBox) {
-        errBox.textContent = "Session expired or invalid token. Please sign in again.";
-        errBox.classList.remove("hidden");
+      const errData = await res.json().catch(() => ({}));
+      if (errData.clerkSignedIn && errData.hasPaveAccess === false) {
+        showLoginGate(errData.error, errData.user || { email: "your account" });
+      } else {
+        showLoginGate(errData.error || "Please sign in with an authorized PAVE account.");
       }
       return;
     }
@@ -332,7 +320,6 @@ async function fetchAndRenderKanbanData(token, options = {}) {
     const newCases = Array.isArray(data.cases) ? data.cases : [];
 
     if (options.append) {
-      // Append new cases while preventing duplicates
       const existingIds = new Set(state.cases.map((c) => Number(c.id)));
       for (const c of newCases) {
         if (!existingIds.has(Number(c.id))) {
@@ -349,6 +336,7 @@ async function fetchAndRenderKanbanData(token, options = {}) {
     state.hasMore = Boolean(data.hasMore || state.loadedCount < state.totalCount);
     state.currentUser = data.user || state.currentUser;
     state.canEdit = Boolean(data.canEdit);
+    state.isCurator = Boolean(data.isCurator);
     if (Array.isArray(data.assignableUsers)) {
       state.assignableUsers = data.assignableUsers;
     }
@@ -359,7 +347,7 @@ async function fetchAndRenderKanbanData(token, options = {}) {
     renderKanbanBoard();
   } catch (err) {
     console.error("Error fetching kanban data:", err);
-    showToast(err.message || "Failed to load cases from NocoDB.", "error");
+    showToast(err.message || "Failed to load cases.", "error");
   } finally {
     state.isLoading = false;
     updateStatsBadge();
@@ -367,18 +355,19 @@ async function fetchAndRenderKanbanData(token, options = {}) {
 }
 
 async function updateCaseWorkflowStatus(caseId, newStatus) {
-  const token = getStaffTokenFromStorage();
-  if (!token) {
-    showToast("You must be signed in to update case status.", "error");
-    return;
-  }
-
   const targetCase = state.cases.find((c) => Number(c.id) === Number(caseId));
   if (!targetCase) return;
 
   const previousStatus = targetCase.workflowStatus;
   if (previousStatus === newStatus) return;
 
+  if (!state.isCurator && (CURATOR_ONLY_STATUSES.has(newStatus) || CURATOR_ONLY_STATUSES.has(previousStatus))) {
+    showToast("Curator permission (pave:curator) is required to set or change Completed/Rejected status.", "error");
+    renderKanbanBoard();
+    return;
+  }
+
+  const previousVersion = targetCase.version;
   // Optimistic UI update
   targetCase.workflowStatus = newStatus;
   targetCase.updatedAt = new Date().toISOString();
@@ -387,30 +376,61 @@ async function updateCaseWorkflowStatus(caseId, newStatus) {
   showToast(`Moving #${caseId} to "${newStatus}"...`, "info");
 
   try {
+    const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
     const res = await fetch("/api/kanban/case/workflow", {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Noco-Token": token,
-      },
+      headers,
       body: JSON.stringify({
         id: caseId,
         workflowStatus: newStatus,
+        expectedVersion: previousVersion,
       }),
     });
+
+    if (res.status === 409) {
+      const conflictData = await res.json().catch(() => ({}));
+      throw new Error(conflictData.error || "Conflict: another user updated this case. Refreshing...");
+    }
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || `Server returned error HTTP ${res.status}`);
     }
 
+    const result = await res.json();
+    if (result.version) {
+      targetCase.version = result.version;
+    }
     showToast(`Case #${caseId} updated to "${newStatus}"`, "success");
   } catch (err) {
     console.error("Failed to update status:", err);
-    // Rollback
     targetCase.workflowStatus = previousStatus;
     renderKanbanBoard();
     showToast(`Failed to update status: ${err.message}`, "error");
+  }
+}
+
+async function downloadExport(format) {
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch(`/api/export/cases.${format}`, { headers });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Export failed (HTTP ${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `pave-cases-${dateStamp}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Downloaded ${format.toUpperCase()} export.`, "success");
+  } catch (err) {
+    showToast(err.message || "Export failed.", "error");
   }
 }
 
@@ -664,10 +684,13 @@ function buildCardHtml(caseItem) {
     `;
   }
 
-  // Quick move status options
+  // Quick move status options (curators only for Completed / Rejected)
+  const isLockedCuratorCase = !state.isCurator && CURATOR_ONLY_STATUSES.has(caseItem.workflowStatus);
   const quickMoveOptions = WORKFLOW_STATUSES.map((s) => {
     const selected = s === caseItem.workflowStatus ? "selected" : "";
-    return `<option value="${escapeHtml(s)}" ${selected}>${escapeHtml(s)}</option>`;
+    const disabled = !state.isCurator && (CURATOR_ONLY_STATUSES.has(s) || isLockedCuratorCase) && s !== caseItem.workflowStatus ? "disabled" : "";
+    const suffix = disabled ? " (Curator only)" : "";
+    return `<option value="${escapeHtml(s)}" ${selected} ${disabled}>${escapeHtml(s + suffix)}</option>`;
   }).join("");
 
   return `
@@ -756,17 +779,23 @@ function handleCardDragEnd() {
 
 function handleListDragOver(e) {
   e.preventDefault();
-  e.dataTransfer.dropEffect = "move";
+  const targetStatus = this.getAttribute("data-status");
+  if (!state.isCurator && CURATOR_ONLY_STATUSES.has(targetStatus)) {
+    this.classList.add("curator-locked");
+    e.dataTransfer.dropEffect = "none";
+  } else {
+    e.dataTransfer.dropEffect = "move";
+  }
   this.classList.add("drag-over");
 }
 
 function handleListDragLeave() {
-  this.classList.remove("drag-over");
+  this.classList.remove("drag-over", "curator-locked");
 }
 
 function handleListDrop(e) {
   e.preventDefault();
-  this.classList.remove("drag-over");
+  this.classList.remove("drag-over", "curator-locked");
   const caseId = e.dataTransfer.getData("text/plain") || state.draggedCaseId;
   const newStatus = this.getAttribute("data-status");
 
@@ -906,25 +935,29 @@ function initToolbarEventListeners() {
   const loadMoreBtn = document.getElementById("kanbanLoadMoreBtn");
   if (loadMoreBtn) {
     loadMoreBtn.addEventListener("click", async () => {
-      const token = getStaffTokenFromStorage();
-      if (!token) return;
       loadMoreBtn.disabled = true;
       loadMoreBtn.textContent = "Loading...";
       showToast("Loading remaining completed & archived cases...", "info");
-      await fetchAndRenderKanbanData(token, { scope: "remaining", append: true });
+      await fetchAndRenderKanbanData({ scope: "remaining", append: true });
       showToast(`Loaded cases (${state.cases.length} of ${state.totalCount} now loaded)`, "success");
     });
   }
 
+  const exportCsvBtn = document.getElementById("kanbanExportCsvBtn");
+  if (exportCsvBtn) {
+    exportCsvBtn.addEventListener("click", () => downloadExport("csv"));
+  }
+
+  const exportJsonBtn = document.getElementById("kanbanExportJsonBtn");
+  if (exportJsonBtn) {
+    exportJsonBtn.addEventListener("click", () => downloadExport("json"));
+  }
+
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
-      const token = getStaffTokenFromStorage();
-      if (token) {
-        // If all cases were loaded, refresh all; otherwise refresh active batch
-        const scope = state.cases.length > 50 ? "all" : "active";
-        fetchAndRenderKanbanData(token, { scope });
-        showToast("Refreshed case data.", "info");
-      }
+      const scope = state.cases.length > 50 ? "all" : "active";
+      fetchAndRenderKanbanData({ scope });
+      showToast("Refreshed case data.", "info");
     });
   }
 }

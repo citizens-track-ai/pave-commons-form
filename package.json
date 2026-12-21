@@ -1,16 +1,26 @@
 {
   "name": "pave-casebook-form",
   "version": "1.0.0",
-  "description": "PAVE Case Book Submission Form integrated with NocoDB",
+  "description": "PAVE Case Book Submission Form and Admin Workspace on Cloudflare D1, R2, and Clerk",
   "main": "src/worker.js",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:production": "wrangler deploy --env production",
+    "db:migrate:local": "wrangler d1 migrations apply pave-casebook-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply pave-casebook-db --remote",
+    "db:migrate:staging": "wrangler d1 migrations apply pave-casebook-db-dev --env staging --remote",
+    "db:export": "wrangler d1 export pave-casebook-db --remote --output=backup.sql",
     "test": "node scripts/test-policy-engine.js",
+    "test:d1": "node scripts/test-d1-integration.js",
     "update-schema": "node scripts/update-case-fields.js"
   },
   "devDependencies": {
-    "wrangler": "^3.80.0"
+    "wrangler": "^4.176.0"
+  },
+  "dependencies": {
+    "@clerk/backend": "^3.41.0"
   }
 }

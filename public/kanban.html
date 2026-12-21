@@ -35,6 +35,7 @@
         <div id="kanbanStaffBadge" class="staff-active-badge hidden">
           <span class="staff-dot" aria-hidden="true"></span>
           <span id="kanbanUserLabel">Signed in</span>
+          <span id="kanbanClerkUserButton" class="clerk-user-button-slot"></span>
           <button type="button" id="kanbanLogoutBtn" class="btn-staff-logout"
             title="Sign out of staff session">Sign out</button>
         </div>
@@ -47,24 +48,21 @@
         <div class="gate-icon" aria-hidden="true">🔒</div>
         <h2>Staff Access Required</h2>
         <p class="gate-description">
-          The Workflow Kanban board is restricted to authorized PAVE editors and reviewers. Please enter your
-          personal NocoDB API Token (<code>xc-token</code>) to continue.
+          The Workflow Kanban board is restricted to authorized PAVE editors (<code>pave:editor</code>) and curators
+          (<code>pave:curator</code>) signed in via Citizens' Track on AI.
         </p>
 
-        <form id="kanbanGateLoginForm" class="gate-form" onsubmit="return false;">
-          <div class="form-group">
-            <label for="kanbanGateTokenInput">Personal NocoDB API Token</label>
-            <input type="password" id="kanbanGateTokenInput" placeholder="Paste your NocoDB API token..." autocomplete="off" required>
-            <small>Find or create a token in NocoDB under <strong>Account Settings &rarr; API Tokens</strong>.</small>
-          </div>
+        <div id="kanbanGateError" class="status-msg error hidden"></div>
 
-          <div id="kanbanGateError" class="status-msg error hidden"></div>
+        <div id="kanbanClerkSignIn" class="kanban-clerk-signin"></div>
 
+        <div id="kanbanNoAccessCard" class="kanban-no-access hidden">
+          <p id="kanbanNoAccessText"></p>
           <div class="gate-actions">
-            <a href="/" class="btn-secondary">&larr; Return to Form</a>
-            <button type="button" id="kanbanGateLoginBtn" class="btn-primary">Verify &amp; Sign In</button>
+            <a id="kanbanPublicReturnLink" href="https://form.pavecasebook.org" class="btn-secondary">&larr; Public Form</a>
+            <button type="button" id="kanbanNoAccessSignOutBtn" class="btn-primary">Sign out</button>
           </div>
-        </form>
+        </div>
       </div>
     </main>
 
@@ -128,7 +126,13 @@
           <button type="button" id="kanbanToggleAllColsBtn" class="btn-toolbar-secondary" title="Collapse or expand all columns">
             Collapse All
           </button>
-          <button type="button" id="kanbanRefreshBtn" class="btn-toolbar-secondary" title="Refresh case data from NocoDB">
+          <button type="button" id="kanbanExportCsvBtn" class="btn-toolbar-secondary" title="Download all cases as CSV">
+            Export CSV
+          </button>
+          <button type="button" id="kanbanExportJsonBtn" class="btn-toolbar-secondary" title="Download all cases as JSON">
+            Export JSON
+          </button>
+          <button type="button" id="kanbanRefreshBtn" class="btn-toolbar-secondary" title="Refresh case data">
             ↻ Refresh
           </button>
         </div>
@@ -286,6 +290,7 @@
     <div id="kanbanToastContainer" class="kanban-toast-container" aria-live="polite"></div>
   </div>
 
+  <script src="auth.js"></script>
   <script src="kanban.js"></script>
 </body>
 

@@ -1,14 +1,82 @@
 name = "pave-casebook-form"
 main = "src/worker.js"
 compatibility_date = "2024-10-01"
+compatibility_flags = ["nodejs_compat"]
 
 # Serves static assets from public/ (HTML, JS, CSS)
 [assets]
 directory = "./public"
 binding = "ASSETS"
+html_handling = "drop-trailing-slash"
+# Route /kanban and /api/* through the Worker so host-based routing and auth always run
+run_worker_first = ["/api/*", "/kanban", "/kanban/", "/kanban.html"]
+
+# Default / Local Dev bindings (uses local D1 & R2 in `wrangler dev`, prod IDs for `wrangler deploy`)
+[[d1_databases]]
+binding = "DB"
+database_name = "pave-casebook-db"
+database_id = "76c4f06a-16ff-4e37-a685-9fb729d00c18"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+bucket_name = "pave-casebook-uploads"
+binding = "UPLOADS"
 
 [vars]
-NOCODB_BASE_URL = "https://app.nocodb.com"
+PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
+ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
+CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
+CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
+CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
 
-# Sensitive variables should be set using:
-# npx wrangler secret put NOCODB_API_TOKEN
+# Production custom domains (enable on cutover deploy or via `wrangler deploy --env production`)
+[env.production]
+routes = [
+  { pattern = "form.pavecasebook.org", custom_domain = true },
+  { pattern = "pave.tools.citizens-track.org", custom_domain = true }
+]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "pave-casebook-db"
+database_id = "76c4f06a-16ff-4e37-a685-9fb729d00c18"
+migrations_dir = "migrations"
+
+[[env.production.r2_buckets]]
+bucket_name = "pave-casebook-uploads"
+binding = "UPLOADS"
+
+[env.production.vars]
+PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
+ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
+CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
+CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
+CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
+
+# Staging environment (uses isolated dev D1 & R2)
+[env.staging]
+name = "pave-casebook-form-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "pave-casebook-db-dev"
+database_id = "ce3475e5-401c-4c00-bdb1-cde8fd7d56d9"
+migrations_dir = "migrations"
+
+[[env.staging.r2_buckets]]
+bucket_name = "pave-casebook-uploads-dev"
+binding = "UPLOADS"
+
+[env.staging.vars]
+PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
+ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
+CLERK_PUBLISHABLE_KEY = "pk_test_c29jaWFsLWFudGVhdGVyLTQ5MTguY2xlcmsuYWNjb3VudHMuZGV2JA"
+CLERK_FRONTEND_API = "https://social-anteater-4918.clerk.accounts.dev"
+CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org,http://localhost:8787,http://127.0.0.1:8787"
+
+# Sensitive secrets should be set using:
+# npx wrangler secret put CLERK_SECRET_KEY
+# npx wrangler secret put CLERK_SECRET_KEY --env production
+# npx wrangler secret put CLERK_SECRET_KEY --env staging
+# Optional webhook secret:
+# npx wrangler secret put CLERK_WEBHOOK_SECRET --env production

@@ -37,8 +37,9 @@
         <div id="staffActiveBadge" class="staff-active-badge hidden">
           <span class="staff-dot" aria-hidden="true"></span>
           <span id="staffUserLabel">Signed in</span>
+          <span id="clerkUserButton" class="clerk-user-button-slot"></span>
           <button type="button" id="staffLogoutBtn" class="btn-staff-logout"
-            title="Sign out of NocoDB staff session">Sign out</button>
+            title="Sign out">Sign out</button>
         </div>
       </div>
     </header>
@@ -52,6 +53,17 @@
             <span class="autosave-dot" aria-hidden="true"></span>
             <span id="editBannerSaveStatusText">All changes saved</span>
           </span>
+          <span id="editPresencePill" class="edit-presence-pill hidden" role="status" aria-live="polite"></span>
+        </div>
+        <div id="editConflictBanner" class="edit-conflict-banner hidden" role="alert">
+          <div class="edit-conflict-text">
+            <strong>Editing conflict detected:</strong>
+            <span id="editConflictDetails">This case was modified by another user while you were editing.</span>
+          </div>
+          <div class="edit-conflict-actions">
+            <button type="button" id="editConflictReloadBtn" class="btn-secondary btn-sm">Reload latest</button>
+            <button type="button" id="editConflictOverwriteBtn" class="btn-primary btn-sm">Keep my changes &amp; save</button>
+          </div>
         </div>
         <strong id="editBannerTitle">Editing Case</strong>
         <p id="editBannerSubtitle">You are modifying an existing case entry. Changes are saved automatically as you move
@@ -65,8 +77,8 @@
                 <option value="Submission">Submission</option>
                 <option value="Draft">Draft</option>
                 <option value="Under Review">Under Review</option>
-                <option value="Completed">Completed</option>
-                <option value="Rejected">Rejected</option>
+                <option value="Completed" data-curator-only="true">Completed</option>
+                <option value="Rejected" data-curator-only="true">Rejected</option>
                 <option value="Duplicate">Duplicate</option>
               </select>
             </div>
@@ -93,6 +105,7 @@
                 <option value="Mapping Entry">Mapping Entry</option>
                 <option value="Do not include">Do not include</option>
               </select>
+              <span id="curatorOnlyHint" class="curator-only-hint hidden">(Curator only)</span>
             </div>
           </div>
         </div>
@@ -778,7 +791,7 @@
                 8. Workflow <span class="badge badge-staff-sm">Staff Only</span>
               </legend>
               <p class="section-desc">
-                Internal editorial and outreach tracking fields visible only to signed-in NocoDB staff.
+                Internal editorial and outreach tracking fields visible only to signed-in PAVE editors and curators.
               </p>
 
               <div class="form-group">
@@ -811,6 +824,12 @@
               <div class="form-group">
                 <label for="outreachEmail">Outreach E-mail</label>
                 <input type="email" id="outreachEmail" name="outreachEmail" placeholder="outreach@example.org">
+              </div>
+
+              <div class="form-group hidden" id="caseSignOffLogGroup">
+                <label for="caseSignOffLog">Case Sign-Off Log <span class="badge badge-staff-sm">Curator Only</span></label>
+                <textarea id="caseSignOffLog" name="caseSignOffLog" class="rich-textarea" rows="3"
+                  placeholder="Curator approval notes, final review sign-off date, and publication clearance..."></textarea>
               </div>
 
               <div class="form-group workflow-edit-link-group" id="workflowEditLinkSection">
@@ -1096,34 +1115,6 @@
       </form>
     </dialog>
 
-    <!-- Staff Sign-In Modal -->
-    <dialog id="staffLoginModal">
-      <form id="staffLoginForm" method="dialog">
-        <h3>NocoDB Staff Sign In</h3>
-        <p class="modal-instruction">
-          Enter your personal NocoDB API Token (<code>xc-token</code>) to authenticate against the PAVE NocoDB user
-          list.
-          Authenticated editors can edit <strong>Completed</strong> cases, view and post record comments, and inspect
-          case revision history.
-        </p>
-
-        <div class="form-group">
-          <label for="staffTokenInput">Personal NocoDB API Token *</label>
-          <input type="password" id="staffTokenInput" placeholder="Paste your NocoDB API token..." autocomplete="off">
-          <small>Generate a token in NocoDB under <strong>Account Settings &rarr; API Tokens</strong> (ensure Comments
-            &amp; Records permissions are enabled if using a scoped token).</small>
-        </div>
-
-        <div id="staffLoginError" class="status-msg error hidden"
-          style="margin-top: 0.75rem; padding: 0.65rem 0.85rem; font-size: 0.88rem;"></div>
-
-        <div class="dialog-actions">
-          <button type="button" id="cancelStaffLoginBtn" class="btn-secondary">Cancel</button>
-          <button type="button" id="confirmStaffLoginBtn" class="btn-primary">Verify &amp; Sign In</button>
-        </div>
-      </form>
-    </dialog>
-
     <!-- Slide-over Drawer for Comments & Revision History -->
     <div id="staffDrawerBackdrop" class="drawer-backdrop hidden"></div>
     <aside id="staffDrawer" class="staff-drawer hidden" aria-label="Case Comments and Revision History">
@@ -1174,6 +1165,7 @@
     </aside>
   </div>
 
+  <script src="auth.js"></script>
   <script src="preview.js"></script>
   <script src="app.js"></script>
 </body>

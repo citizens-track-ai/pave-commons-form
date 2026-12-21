@@ -318,3 +318,17 @@ This interactive CLI tool:
 - `--file <path>`: Read schema from an offline JSON dump instead of fetching live from NocoDB.
 
 
+
+---
+
+## 7. Cloudflare D1 + R2 + Clerk Architecture (Migration Target)
+
+The application has been migrated onto **Cloudflare D1 (SQLite)**, **Cloudflare R2**, and **Clerk** (`tools.citizens-track.org`):
+
+- **Schema Migrations**: Versioned SQL under `migrations/0001_initial_schema.sql` and `migrations/0002_indexes_and_fts.sql` (including `FTS5` search triggers on `cases`).
+- **Operational Tables**: `users` (Clerk users synced lazily on sign-in + curator sync endpoint), `case_assignees`, `case_comments`, `case_revisions` (field-level JSON diffs), and `case_presence` (30s Soft Presence heartbeat with 90s TTL).
+- **Concurrency**: `cases.version` integer column enables optimistic locking (`409 Conflict` on overlapping edits) and non-overlapping auto-merge via `case_revisions`.
+- **RBAC (`public_metadata.permissions`)**:
+  - `pave:editor` (`STAFF`): Kanban, Workflow tab, comments/history, org/location updates, CSV/JSON exports.
+  - `pave:curator` (`SENIOR_STAFF`): All editor rights plus `Curation decision` edits, `Workflow: Status` transitions to/from `Completed` and `Rejected`, and `Case sign off log`.
+- **File Storage**: R2 bucket (`env.UPLOADS`) served via `GET /api/files/{category}/{year}/{month}/{uuid}-{filename}` (`photo`, `method-image`, `resource`, `org-logo`).
