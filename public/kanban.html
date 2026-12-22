@@ -29,6 +29,8 @@
           <a href="/" class="top-menu-link">&larr; Case Form</a>
           <span class="top-menu-divider" aria-hidden="true"></span>
           <a href="/" class="top-menu-link">New entry</a>
+          <span id="kanbanAlertsDivider" class="top-menu-divider hidden" aria-hidden="true"></span>
+          <button type="button" id="kanbanAlertsBtn" class="top-menu-link hidden" title="Manage email alert preferences">🔔 Alerts</button>
           <span id="kanbanAuthDivider" class="top-menu-divider" aria-hidden="true"></span>
           <button type="button" id="kanbanAuthActionBtn" class="top-menu-link">Sign in</button>
         </nav>
@@ -63,6 +65,93 @@
           </div>
         </div>
       </div>
+      <!-- ================================================================ -->
+      <!-- PANEL 5: PARTICIPANTS TABLE (filterable, sortable, modal editor) -->
+      <!-- ================================================================ -->
+      <div id="panel-participants" role="tabpanel" aria-labelledby="tab-participants" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Participants filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="partsSearchInput" class="kanban-search-input"
+                placeholder="Search group, case, target population, or location..." aria-label="Search participants" />
+              <button type="button" id="partsSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear participants search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="partsRecruitmentFilter">Recruitment:</label>
+              <select id="partsRecruitmentFilter" class="kanban-select">
+                <option value="all">All Methods</option>
+                <option value="Self selected / volunteered">Self selected / volunteered</option>
+                <option value="Demographic lottery">Demographic lottery</option>
+                <option value="Peer recruitment (snowball)">Peer recruitment (snowball)</option>
+                <option value="Statistical sample">Statistical sample</option>
+                <option value="Other">Other</option>
+                <option value="none">Not Set</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="partsQualityFilter">Filter:</label>
+              <select id="partsQualityFilter" class="kanban-select">
+                <option value="all">All Participants</option>
+                <option value="missing-location">Missing Map Location</option>
+                <option value="missing-count">Missing Count</option>
+                <option value="unlinked">Unlinked (0 cases)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-actions-group">
+            <span id="partsStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
+            <button type="button" id="partsResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
+            <button type="button" id="partsRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
+          </div>
+        </section>
+
+        <section class="admin-table-section">
+          <div id="partsContextChipBar" class="context-filter-bar hidden" role="status"></div>
+          <div tabindex="0" role="region" aria-labelledby="partsTableCaption" class="table-wrapper">
+            <table id="participantsTable" class="admin-data-table">
+              <caption id="partsTableCaption" class="sr-only">Participant Groups Directory</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">ID</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-desc">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Participant Group</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-cases">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Case(s)</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-part-num">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Count</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-part-num">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Hours</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-rec">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Recruitment</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-methods">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Methods</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-locs">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Map Locations</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Updated</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="partsTableBody">
+                <tr><td colspan="9" class="table-empty-cell">Open this tab to load participant groups.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </main>
 
     <!-- Main Authenticated Admin Workspace -->
@@ -85,6 +174,10 @@
           <button type="button" role="tab" id="tab-locations" aria-controls="panel-locations"
             aria-selected="false" tabindex="-1" class="admin-tab">
             Locations <span class="tab-count-badge" id="tabCountLocs">&ndash;</span>
+          </button>
+          <button type="button" role="tab" id="tab-participants" aria-controls="panel-participants"
+            aria-selected="false" tabindex="-1" class="admin-tab">
+            Participants <span class="tab-count-badge" id="tabCountParts">&ndash;</span>
           </button>
         </div>
       </div>
@@ -377,6 +470,7 @@
         </section>
 
         <section class="admin-table-section">
+          <div id="casesContextChipBar" class="context-filter-bar hidden" role="status"></div>
           <div tabindex="0" role="region" aria-labelledby="casesTableCaption" class="table-wrapper">
             <table id="casesTable" class="admin-data-table">
               <caption id="casesTableCaption" class="sr-only">PAVE Case Book Cases</caption>
@@ -504,6 +598,7 @@
         </section>
 
         <section class="admin-table-section">
+          <div id="orgsContextChipBar" class="context-filter-bar hidden" role="status"></div>
           <div tabindex="0" role="region" aria-labelledby="orgsTableCaption" class="table-wrapper">
             <table id="orgsTable" class="admin-data-table">
               <caption id="orgsTableCaption" class="sr-only">Organisations Directory</caption>
@@ -640,6 +735,93 @@
               </thead>
               <tbody id="locsTableBody">
                 <tr><td colspan="7" class="table-empty-cell">Open this tab to load locations.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      <!-- ================================================================ -->
+      <!-- PANEL 5: PARTICIPANTS TABLE (filterable, sortable, modal editor) -->
+      <!-- ================================================================ -->
+      <div id="panel-participants" role="tabpanel" aria-labelledby="tab-participants" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Participants filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="partsSearchInput" class="kanban-search-input"
+                placeholder="Search group, case, target population, or location..." aria-label="Search participants" />
+              <button type="button" id="partsSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear participants search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="partsRecruitmentFilter">Recruitment:</label>
+              <select id="partsRecruitmentFilter" class="kanban-select">
+                <option value="all">All Methods</option>
+                <option value="Self selected / volunteered">Self selected / volunteered</option>
+                <option value="Demographic lottery">Demographic lottery</option>
+                <option value="Peer recruitment (snowball)">Peer recruitment (snowball)</option>
+                <option value="Statistical sample">Statistical sample</option>
+                <option value="Other">Other</option>
+                <option value="none">Not Set</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="partsQualityFilter">Filter:</label>
+              <select id="partsQualityFilter" class="kanban-select">
+                <option value="all">All Participants</option>
+                <option value="missing-location">Missing Map Location</option>
+                <option value="missing-count">Missing Count</option>
+                <option value="unlinked">Unlinked (0 cases)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-actions-group">
+            <span id="partsStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
+            <button type="button" id="partsResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
+            <button type="button" id="partsRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
+          </div>
+        </section>
+
+        <section class="admin-table-section">
+          <div id="partsContextChipBar" class="context-filter-bar hidden" role="status"></div>
+          <div tabindex="0" role="region" aria-labelledby="partsTableCaption" class="table-wrapper">
+            <table id="participantsTable" class="admin-data-table">
+              <caption id="partsTableCaption" class="sr-only">Participant Groups Directory</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">ID</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-desc">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Participant Group</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-cases">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Case(s)</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-part-num">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Count</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-part-num">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Hours</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-rec">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Recruitment</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-methods">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Methods</button>
+                  </th>
+                  <th scope="col" data-type="text" class="col-part-locs">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Map Locations</button>
+                  </th>
+                  <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
+                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Updated</button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="partsTableBody">
+                <tr><td colspan="9" class="table-empty-cell">Open this tab to load participant groups.</td></tr>
               </tbody>
             </table>
           </div>
@@ -819,7 +1001,13 @@
             <div id="editOrgTypes" class="org-type-pills dialog-pills"></div>
           </div>
 
-          <p id="editOrgMeta" class="dialog-meta-note"></p>
+          <section class="dialog-usage-section" id="orgUsageSection" aria-label="Linked cases">
+            <div class="dialog-usage-header">
+              <span id="editOrgMeta" class="dialog-usage-title"></span>
+              <button type="button" id="orgFilterCasesBtn" class="btn-usage-jump hidden">Filter in Cases Table &rarr;</button>
+            </div>
+            <div id="orgUsageList" class="dialog-usage-list"></div>
+          </section>
         </div>
 
         <div class="dialog-footer">
@@ -878,7 +1066,12 @@
             <span id="editLocGeocodeStatus" class="dialog-meta-note"></span>
           </div>
 
-          <p id="editLocMeta" class="dialog-meta-note"></p>
+          <section class="dialog-usage-section" id="locUsageSection" aria-label="Linked records">
+            <div class="dialog-usage-header">
+              <span id="editLocMeta" class="dialog-usage-title"></span>
+            </div>
+            <div id="locUsageGroups" class="dialog-usage-groups"></div>
+          </section>
         </div>
 
         <div class="dialog-footer">
@@ -890,6 +1083,172 @@
               aria-describedby="locEditDirtyMsg">Discard changes</button>
             <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
             <button type="submit" id="locEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 4: Email Alert Preferences                     -->
+    <!-- ================================================================== -->
+    <dialog id="alertsPrefsDialog" class="admin-edit-dialog" closedby="any"
+      aria-labelledby="alertsPrefsDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="alertsPrefsDialogTitle" class="dialog-heading">Email Alerts</h1>
+        </div>
+        <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <form id="alertsPrefsForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="alertsStatusBanner" class="dialog-banner hidden" role="status"></div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Delivery address</span>
+            <p id="alertsEmailDisplay" class="alerts-email-display">&ndash;</p>
+            <small class="dialog-meta-note">
+              Alerts are sent from <code id="alertsFromDisplay">notifications@pavecasebook.org</code> via Cloudflare Email Sending. Your address must be verified in Cloudflare to receive emails.
+            </small>
+          </div>
+
+          <label class="alerts-checkbox-row" for="alertsNewSubCheckbox">
+            <input type="checkbox" id="alertsNewSubCheckbox" />
+            <span>
+              <strong>Email me when a new case is submitted</strong>
+              <small>Sends one alert per new nomination or full case submission (edits &amp; autosaves do not trigger emails).</small>
+            </span>
+          </label>
+
+          <p id="alertsLastDelivery" class="dialog-meta-note hidden"></p>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="alertsPrefsDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="alertsPrefsDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="alertsPrefsDirtyMsg">Discard changes</button>
+            <button type="button" id="alertsTestBtn" class="btn-toolbar-secondary alerts-test-btn">Send test email</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Close</button>
+            <button type="submit" id="alertsSaveBtn" class="btn-toolbar-primary">Save</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 5: Edit Participant Group                      -->
+    <!-- ================================================================== -->
+    <dialog id="participantEditDialog" class="admin-edit-dialog admin-edit-dialog-wide" closedby="any"
+      aria-labelledby="participantEditDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="participantEditDialogTitle" class="dialog-heading">Edit Participant Group</h1>
+          <span id="partEditIdBadge" class="card-id-badge"></span>
+        </div>
+        <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <form id="participantEditForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="partEditError" class="dialog-banner is-error hidden" role="alert"></div>
+
+          <div class="dialog-field">
+            <label for="editPartDesc">Group Description <span aria-hidden="true">*</span></label>
+            <input type="text" id="editPartDesc" name="groupDescription" class="table-inline-input" required autofocus />
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-3">
+            <div class="dialog-field">
+              <label for="editPartCount">Participant Count</label>
+              <input type="number" id="editPartCount" name="participantCount" class="table-inline-input" min="0" max="10000000" />
+            </div>
+            <div class="dialog-field">
+              <label for="editPartHours">Engagement Hours</label>
+              <input type="number" id="editPartHours" name="engagementHours" class="table-inline-input" min="0" max="10000" step="any" />
+            </div>
+            <div class="dialog-field">
+              <label for="editPartRecMethod">Recruitment Method</label>
+              <select id="editPartRecMethod" name="recruitmentMethod" class="table-inline-select">
+                <option value="">(Not set)</option>
+                <option value="Self selected / volunteered">Self selected / volunteered</option>
+                <option value="Demographic lottery">Demographic lottery</option>
+                <option value="Peer recruitment (snowball)">Peer recruitment (snowball)</option>
+                <option value="Statistical sample">Statistical sample</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editPartRecDesc">Recruitment Description</label>
+            <input type="text" id="editPartRecDesc" name="recruitmentDescription" class="table-inline-input" placeholder="Briefly describe recruitment approach..." />
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-2">
+            <div class="dialog-field">
+              <label for="editPartTargetPop">Specific Target Population</label>
+              <input type="text" id="editPartTargetPop" name="targetPopulation" class="table-inline-input" placeholder="e.g. Young people aged 18–25" />
+            </div>
+            <div class="dialog-field">
+              <label for="editPartGeoOrigin">Geographic Origin (Description)</label>
+              <input type="text" id="editPartGeoOrigin" name="geographicOrigin" class="table-inline-input" placeholder="e.g. Greater Manchester, UK-wide" />
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Engagement Format</span>
+            <div id="editPartEngLocs" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editPartLocInput">Linked Map Locations</label>
+            <div class="org-single-location-picker" id="editPartLocPicker">
+              <div class="selected-tags" id="editPartLocTags"></div>
+              <div class="picker-search-box" id="editPartLocSearchBox">
+                <input type="text" id="editPartLocInput" class="table-inline-input"
+                  placeholder="Search or add &amp; geocode map location..."
+                  autocomplete="off" role="combobox" aria-autocomplete="list"
+                  aria-expanded="false" aria-controls="editPartLocDropdown" />
+                <div class="search-dropdown hidden" id="editPartLocDropdown" role="listbox"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Engagement Methods</span>
+            <div id="editPartMethods" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Learning &amp; Facilitation</span>
+            <div id="editPartLearning" class="org-type-pills dialog-pills"></div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editPartNotes">Additional Notes</label>
+            <textarea id="editPartNotes" name="notes" class="table-inline-input dialog-textarea" rows="3"></textarea>
+          </div>
+
+          <section class="dialog-usage-section" aria-label="Linked cases">
+            <div class="dialog-usage-header">
+              <span class="dialog-usage-title">Linked Case(s)</span>
+            </div>
+            <div id="editPartLinkedCases" class="dialog-usage-list"></div>
+          </section>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="partEditDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="partEditDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="partEditDirtyMsg">Discard changes</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
+            <button type="submit" id="partEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
           </div>
         </div>
       </form>

@@ -32,7 +32,7 @@ npm run test:d1           # Verify local D1 schema, FTS5, optimistic lock, prese
 npm run dev               # Start local Worker with D1, R2, and Clerk dev keys
 ```
 
-Add `CLERK_SECRET_KEY=sk_test_...` to `.dev.vars` to test signed-in staff flows locally (use `?mode=public` on `http://localhost:8787` to preview public-hostname mode).
+Add optional `CLERK_JWT_KEY` (or `CLERK_SECRET_KEY` only if testing `/api/admin/sync-users`) to `.dev.vars` for local dev. By default, JWTs are verified using public keys from `${CLERK_FRONTEND_API}/.well-known/jwks.json` (use `?mode=public` on `http://localhost:8787` to preview public-hostname mode).
 
 ---
 

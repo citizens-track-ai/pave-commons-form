@@ -10,6 +10,7 @@ Key architectural invariants and conventions to preserve when modifying this rep
   and pass `{ ui: { ClerkUI: window.__internal_ClerkUICtor } }` into `clerk.load(...)`.
 - `package.json` **must** keep `@clerk/backend` at major version `>= 3` (currently `^3.41.0`).
 - **Never** revert `public/auth.js` to Core 2 (`@clerk/clerk-js@5` or `@4`). `npm test` enforces this automatically.
+- Backend JWT verification uses **public keys only** (`CLERK_JWT_KEY` or cached `${CLERK_FRONTEND_API}/.well-known/jwks.json`). `CLERK_SECRET_KEY` is **optional** (only needed for `POST /api/admin/sync-users`).
 
 ## 2. Dual-Domain Single-Worker Architecture
 - One Cloudflare Worker serves two hostnames:

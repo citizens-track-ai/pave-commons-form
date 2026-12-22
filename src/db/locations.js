@@ -358,3 +358,100 @@ export async function updateLocation(db, body) {
     },
   };
 }
+
+export async function getLocationUsage(db, rawLocationId) {
+  const locationId = Number(rawLocationId);
+  if (!locationId || isNaN(locationId)) {
+    return { error: "Valid location ID is required.", status: 400 };
+  }
+
+  const [casesRes, orgsRes, partsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT c.id, c.project_title, c.workflow_status, c.curation_decision
+         FROM case_locations cl
+         JOIN cases c ON c.id = cl.case_id
+         WHERE cl.location_id = ?
+         ORDER BY c.updated_at DESC, c.id ASC`
+      )
+      .bind(locationId)
+      .all(),
+    db
+      .prepare(
+        `SELECT o.id, o.name, o.organisation_type
+         FROM organisation_locations ol
+         JOIN organisations o ON o.id = ol.organisation_id
+         WHERE ol.location_id = ?
+         ORDER BY o.name COLLATE NOCASE ASC`
+      )
+      .bind(locationId)
+      .all(),
+    db
+      .prepare(
+        `SELECT p.id, p.group_description, p.participant_count, p.recruitment_method,
+                c.id AS case_id, c.project_title AS case_title
+         FROM participant_locations pl
+         JOIN participants p ON p.id = pl.participant_id
+         LEFT JOIN case_participants cp ON cp.participant_id = p.id
+         LEFT JOIN cases c ON c.id = cp.case_id
+         WHERE pl.location_id = ?
+         ORDER BY p.id ASC`
+      )
+      .bind(locationId)
+      .all(),
+  ]);
+
+  const cases = (casesRes.results || []).map((c) => ({
+    id: Number(c.id),
+    projectTitle: c.project_title || `Case #${c.id}`,
+    workflowStatus: c.workflow_status || "Nomination",
+    curationDecision: c.curation_decision || null,
+  }));
+
+  const organisations = (orgsRes.results || []).map((o) => {
+    let type = [];
+    try {
+      const parsed = JSON.parse(o.organisation_type || "[]");
+      if (Array.isArray(parsed)) type = parsed;
+    } catch (_) {}
+    return {
+      id: Number(o.id),
+      name: o.name || `Organisation #${o.id}`,
+      type,
+    };
+  });
+
+  const partMap = new Map();
+  for (const row of partsRes.results || []) {
+    const pid = Number(row.id);
+    if (!partMap.has(pid)) {
+      partMap.set(pid, {
+        id: pid,
+        groupDescription: row.group_description || "Participant Group",
+        participantCount:
+          row.participant_count !== null && row.participant_count !== undefined
+            ? Number(row.participant_count)
+            : null,
+        recruitmentMethod: row.recruitment_method || "",
+        cases: [],
+      });
+    }
+    if (row.case_id !== null && row.case_id !== undefined) {
+      const cid = Number(row.case_id);
+      const entry = partMap.get(pid);
+      if (!entry.cases.some((c) => c.id === cid)) {
+        entry.cases.push({
+          id: cid,
+          projectTitle: row.case_title || `Case #${cid}`,
+        });
+      }
+    }
+  }
+
+  return {
+    locationId,
+    cases,
+    organisations,
+    participants: Array.from(partMap.values()),
+  };
+}

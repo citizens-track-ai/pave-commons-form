@@ -20,12 +20,24 @@ import {
   listAllOrganisations,
   createOrganisation,
   updateOrganisation,
+  getOrganisationUsage,
 } from "../src/db/organisations.js";
 import {
   listAllLocations,
   createLocation,
   updateLocation,
+  getLocationUsage,
 } from "../src/db/locations.js";
+import {
+  listAllParticipants,
+  updateParticipant,
+} from "../src/db/participants.js";
+import {
+  buildRawMimeEmail,
+  getUserNotificationPrefs,
+  setUserNotificationPrefs,
+  notifyNewSubmission,
+} from "../src/email/notifications.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -34,7 +46,7 @@ import {
 function createInMemoryD1() {
   const sqlite = new DatabaseSync(":memory:");
   const migrationsDir = path.resolve(process.cwd(), "migrations");
-  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql"]) {
+  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql"]) {
     sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
   }
 
@@ -203,6 +215,106 @@ async function runRepositoryTests() {
   assert.equal(allLocs.list[0].participantCount, 0);
   assert.equal(allLocs.list[0].totalUsage, 2);
   console.log("✓ listAllLocations, createLocation & updateLocation passed.");
+
+  // --- Notifications: prefs, MIME builder, opt-in dispatch & delivery log ---
+  db.raw.exec(`
+    INSERT INTO users (clerk_user_id, email, display_name, permissions_json, is_active) VALUES
+      ('user_optin', 'optin@example.org', 'Opted In', '["pave:editor"]', 1),
+      ('user_optout', 'optout@example.org', 'Opted Out', '["pave:editor"]', 1),
+      ('user_fail', 'fail@example.org', 'Unverified', '["pave:editor"]', 1);
+  `);
+
+  const initialPrefs = await getUserNotificationPrefs(db, "user_optin", "optin@example.org");
+  assert.equal(initialPrefs.notifyNewSubmissions, false);
+
+  await setUserNotificationPrefs(db, "user_optin", { notifyNewSubmissions: true });
+  await setUserNotificationPrefs(db, "user_fail", { notifyNewSubmissions: true });
+  await setUserNotificationPrefs(db, "user_optout", { notifyNewSubmissions: false });
+
+  const mime = buildRawMimeEmail({
+    from: "notifications@pavecasebook.org",
+    to: "optin@example.org",
+    subject: "Test — Café Alert",
+    bodyText: "Line 1\nLine 2",
+  });
+  assert.ok(mime.includes("From: PAVE Case Book <notifications@pavecasebook.org>\r\n"));
+  assert.ok(mime.includes("To: optin@example.org\r\n"));
+  assert.ok(mime.includes("Subject: =?UTF-8?B?"));
+  assert.ok(mime.includes("Line 1\r\nLine 2\r\n"));
+
+  const sentCalls = [];
+  const notifyRes = await notifyNewSubmission({
+    db,
+    env: {
+      NOTIFICATIONS_ENABLED: "true",
+      NOTIFICATION_FROM: "notifications@pavecasebook.org",
+      ADMIN_ORIGIN: "https://pave-staging.tools.citizens-track.org",
+    },
+    sendRawEmail: async (from, to, raw) => {
+      if (to === "fail@example.org") throw new Error("destination address not verified");
+      sentCalls.push({ from, to, raw });
+    },
+    caseSummary: {
+      caseId: 1,
+      projectTitle: "Active Jury",
+      submissionIntent: "full",
+      submitterName: "Alice Smith",
+      subjectMatter: "AI governance",
+    },
+  });
+  assert.equal(notifyRes.subscribers, 2);
+  assert.equal(notifyRes.sent, 1);
+  assert.equal(notifyRes.failed, 1);
+  assert.equal(sentCalls.length, 1);
+  assert.equal(sentCalls[0].to, "optin@example.org");
+  assert.ok(sentCalls[0].raw.includes("https://pave-staging.tools.citizens-track.org/?id=1"));
+
+  const optInAfter = await getUserNotificationPrefs(db, "user_optin", "optin@example.org");
+  assert.equal(optInAfter.notifyNewSubmissions, true);
+  assert.equal(optInAfter.lastDelivery?.status, "sent");
+
+  const failAfter = await getUserNotificationPrefs(db, "user_fail", "fail@example.org");
+  assert.equal(failAfter.lastDelivery?.status, "failed");
+  assert.match(failAfter.lastDelivery?.errorMessage || "", /not verified/);
+  console.log("✓ Notifications prefs, MIME builder, opt-in dispatch & log passed.");
+
+  // --- Usage endpoints & Participants directory/update ---
+  db.raw.exec(`
+    INSERT INTO case_organisations (case_id, organisation_id, role) VALUES (1, ${orgCreated.organisation.id}, 'funding');
+    INSERT INTO participant_locations (participant_id, location_id) VALUES (1, ${locCreated.location.id});
+  `);
+
+  const orgUsage = await getOrganisationUsage(db, orgCreated.organisation.id);
+  assert.equal(orgUsage.cases.length, 1);
+  assert.deepEqual(orgUsage.cases[0].roles.sort(), ["funding", "lead"]);
+
+  const locUsage = await getLocationUsage(db, locCreated.location.id);
+  assert.equal(locUsage.cases.length, 1);
+  assert.equal(locUsage.organisations.length, 1);
+  assert.equal(locUsage.participants.length, 1);
+  assert.equal(locUsage.participants[0].cases[0].id, 1);
+
+  const allParts = await listAllParticipants(db);
+  assert.equal(allParts.totalCount, 1);
+  assert.equal(allParts.list[0].groupDescription, "Residents");
+  assert.equal(allParts.list[0].locations.length, 1);
+  assert.equal(allParts.list[0].cases[0].id, 1);
+
+  const updPart = await updateParticipant(db, {
+    id: 1,
+    groupDescription: "Local Residents Panel",
+    participantCount: 42,
+    engagementHours: 12.5,
+    recruitmentMethod: "Demographic lottery",
+    engagementLocations: ["Offline", "Hybrid"],
+    engagementMethods: ["Citizens' Jury"],
+    locations: [{ id: locCreated.location.id }],
+  });
+  assert.equal(updPart.participant.groupDescription, "Local Residents Panel");
+  assert.equal(updPart.participant.participantCount, 42);
+  assert.equal(updPart.participant.engagementHours, 12.5);
+  assert.equal(updPart.participant.locations.length, 1);
+  console.log("✓ getOrganisationUsage, getLocationUsage, listAllParticipants & updateParticipant passed.");
 }
 
 const DB_NAME = "pave-casebook-db";

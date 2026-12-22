@@ -52,7 +52,30 @@ const ORG_TYPE_OPTIONS = [
   "Individual Donor",
 ];
 
-const VALID_TABS = ["kanban", "cases", "organisations", "locations"];
+const PARTICIPANT_FORMAT_OPTIONS = ["Online", "Offline", "Hybrid"];
+const PARTICIPANT_METHOD_OPTIONS = [
+  "Citizens’ Assembly",
+  "Citizens' Jury",
+  "Deliberation",
+  "Deliberative Polling®",
+  "Focus Group",
+  "Survey",
+  "Opinion Polling",
+  "Co-creation workshops",
+  "Action Research",
+  "Participatory Arts",
+  "Public Dialogue",
+  "Public Hearing",
+  "Interviews",
+  "Crowdsourcing",
+];
+const PARTICIPANT_LEARNING_OPTIONS = [
+  "There was a learning phase for participants",
+  "There were trained facilitators involved",
+  "Materials from the learning phase have been published",
+];
+
+const VALID_TABS = ["kanban", "cases", "organisations", "locations", "participants"];
 const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const state = {
@@ -80,6 +103,7 @@ const state = {
   casesAssigneeFilter: "all",
   casesCurationFilter: "all",
   casesNextActionFilter: "all",
+  casesContextFilter: null,
 
   // Organisations
   organisations: [],
@@ -88,6 +112,7 @@ const state = {
   orgsSearch: "",
   orgsTypeFilter: "all",
   orgsQualityFilter: "all",
+  orgsContextFilter: null,
 
   // Locations
   locations: [],
@@ -96,15 +121,27 @@ const state = {
   locsSearch: "",
   locsCountryFilter: "all",
   locsQualityFilter: "all",
+
+  // Participants
+  participants: [],
+  partsLoaded: false,
+  partsLoading: false,
+  partsSearch: "",
+  partsRecruitmentFilter: "all",
+  partsQualityFilter: "all",
+  partsContextFilter: null,
 };
 
 // Active modal sessions & stale-request guard
 let caseModalState = { id: null, version: null, snapshot: null, requestToken: 0, isHydrating: false };
-let orgModalState = { id: null, snapshot: null };
-let locModalState = { id: null, snapshot: null };
+let orgModalState = { id: null, snapshot: null, usageToken: 0, usageCaseIds: [] };
+let locModalState = { id: null, snapshot: null, usageToken: 0 };
+let partModalState = { id: null, snapshot: null };
+let alertsModalState = { snapshot: null };
 let dialogControllers = {};
 let newOrgLocPicker = null;
 let editOrgLocPicker = null;
+let editPartLocPicker = null;
 
 // ============================================================================
 // Preference Storage & Formatting Helpers
@@ -612,6 +649,311 @@ function createSingleLocationPicker({ pickerEl, tagsEl, searchBoxEl, inputEl, dr
 }
 
 // ============================================================================
+// Reusable Multi-Location Autocomplete + Geocode Picker (Participants)
+// ============================================================================
+
+function createMultiLocationPicker({ pickerEl, tagsEl, inputEl, dropdownEl, onChange }) {
+  let selectedLocations = [];
+  let debounceTimer = null;
+  let searchToken = 0;
+  let activeIndex = -1;
+
+  function getSelectableOptions() {
+    if (!dropdownEl) return [];
+    return Array.from(dropdownEl.querySelectorAll(".dropdown-item:not(.loading):not(.error)"));
+  }
+
+  function updateActiveOption(items) {
+    items.forEach((el, idx) => {
+      el.classList.toggle("is-active", idx === activeIndex);
+      if (idx === activeIndex) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function closeDropdown() {
+    clearTimeout(debounceTimer);
+    searchToken++;
+    activeIndex = -1;
+    if (dropdownEl) {
+      dropdownEl.innerHTML = "";
+      dropdownEl.classList.add("hidden");
+    }
+    inputEl?.setAttribute("aria-expanded", "false");
+  }
+
+  function isDropdownOpen() {
+    return Boolean(dropdownEl && !dropdownEl.classList.contains("hidden"));
+  }
+
+  function getCleanValue() {
+    return selectedLocations.map((loc) => {
+      const out = {
+        name: loc.name || "",
+        latitude: loc.latitude ?? null,
+        longitude: loc.longitude ?? null,
+        countryCode: loc.countryCode || "",
+      };
+      if (loc.id) out.id = Number(loc.id);
+      if (loc.isNew) out.isNew = true;
+      return out;
+    });
+  }
+
+  function render() {
+    if (!tagsEl) return;
+    tagsEl.innerHTML = "";
+    selectedLocations.forEach((loc, idx) => {
+      const hasCoords = loc.latitude !== null && loc.latitude !== undefined && loc.longitude !== null && loc.longitude !== undefined;
+      const tag = document.createElement("span");
+      tag.className = "tag" + (loc.isNew ? " tag-new" : "");
+      const cc = loc.countryCode ? ` [${escapeHtml(loc.countryCode)}]` : "";
+      const coordsBadge = hasCoords
+        ? ` <small class="tag-coord-check" title="Coordinates (${Number(loc.latitude).toFixed(4)}, ${Number(loc.longitude).toFixed(4)})">&#10003;</small>`
+        : "";
+      const geoStatus = loc.isGeocoding
+        ? ` <small class="tag-geocoding-spinner">(Geocoding...)</small>`
+        : loc.isNew
+        ? ` <small>(New)</small>`
+        : "";
+
+      tag.innerHTML = `
+        📍 ${escapeHtml(loc.name || "Location")}${cc}${coordsBadge}${geoStatus}
+        <button type="button" aria-label="Remove location ${escapeHtml(loc.name || "")}">&times;</button>
+      `;
+      tag.querySelector("button")?.addEventListener("click", () => {
+        selectedLocations.splice(idx, 1);
+        render();
+        onChange?.(getCleanValue());
+      });
+      tagsEl.appendChild(tag);
+    });
+  }
+
+  async function addLocation(loc) {
+    const exists = selectedLocations.some(
+      (existing) =>
+        (loc.id && existing.id && Number(existing.id) === Number(loc.id)) ||
+        (existing.name || "").trim().toLowerCase() === (loc.name || "").trim().toLowerCase()
+    );
+    if (exists) {
+      if (inputEl) inputEl.value = "";
+      closeDropdown();
+      return;
+    }
+
+    const entry = { ...loc };
+    selectedLocations.push(entry);
+    if (inputEl) inputEl.value = "";
+    closeDropdown();
+    render();
+    onChange?.(getCleanValue());
+
+    if (entry.isNew && (entry.latitude == null || entry.longitude == null)) {
+      entry.isGeocoding = true;
+      render();
+      try {
+        const res = await fetch(`/api/locations?geocode=1&q=${encodeURIComponent(entry.name)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.geocoded) {
+            entry.latitude = data.geocoded.latitude;
+            entry.longitude = data.geocoded.longitude;
+            entry.countryCode = data.geocoded.countryCode || "";
+          }
+        }
+      } catch (_) {
+      } finally {
+        delete entry.isGeocoding;
+        if (selectedLocations.includes(entry)) {
+          render();
+          onChange?.(getCleanValue());
+        }
+      }
+    }
+  }
+
+  function renderDropdown(query, results, hasExactMatch) {
+    if (!dropdownEl) return;
+    dropdownEl.innerHTML = "";
+    activeIndex = -1;
+
+    results.forEach((loc) => {
+      const itemEl = document.createElement("div");
+      itemEl.className = "dropdown-item";
+      itemEl.setAttribute("role", "option");
+      const cc = loc.countryCode ? ` <small>[${escapeHtml(loc.countryCode)}]</small>` : "";
+      const coords =
+        loc.latitude != null && loc.longitude != null
+          ? ` <small class="dropdown-loc-badge">(${Number(loc.latitude).toFixed(2)}, ${Number(loc.longitude).toFixed(2)})</small>`
+          : "";
+      itemEl.innerHTML = `<strong>📍 ${escapeHtml(loc.name)}</strong>${cc}${coords}`;
+      itemEl.addEventListener("click", () => {
+        addLocation({
+          id: loc.id,
+          name: loc.name,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          countryCode: loc.countryCode || "",
+        });
+      });
+      dropdownEl.appendChild(itemEl);
+    });
+
+    if (!hasExactMatch) {
+      const addNewEl = document.createElement("div");
+      addNewEl.className = "dropdown-item add-new";
+      addNewEl.setAttribute("role", "option");
+      addNewEl.innerHTML = `<em>+ Add &amp; geocode new location:</em> <strong>"${escapeHtml(query)}"</strong>`;
+      addNewEl.addEventListener("click", () => {
+        addLocation({
+          name: query,
+          isNew: true,
+          latitude: null,
+          longitude: null,
+          countryCode: "",
+        });
+      });
+      dropdownEl.appendChild(addNewEl);
+    }
+
+    dropdownEl.classList.remove("hidden");
+    inputEl?.setAttribute("aria-expanded", "true");
+  }
+
+  if (inputEl && dropdownEl) {
+    inputEl.addEventListener("input", (e) => {
+      clearTimeout(debounceTimer);
+      const query = e.target.value.trim();
+      if (query.length < 2) {
+        closeDropdown();
+        return;
+      }
+      const token = ++searchToken;
+      debounceTimer = setTimeout(async () => {
+        try {
+          dropdownEl.innerHTML = `<div class="dropdown-item loading">Searching locations...</div>`;
+          dropdownEl.classList.remove("hidden");
+          inputEl.setAttribute("aria-expanded", "true");
+          const res = await fetch(`/api/locations?q=${encodeURIComponent(query)}`);
+          const data = await res.json();
+          if (token !== searchToken) return;
+          renderDropdown(query, data.list || [], Boolean(data.hasExactMatch));
+        } catch {
+          if (token !== searchToken) return;
+          dropdownEl.innerHTML = `<div class="dropdown-item error">Error searching locations</div>`;
+        }
+      }, 220);
+    });
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (!isDropdownOpen()) return;
+      const items = getSelectableOptions();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDropdown();
+        return;
+      }
+      if (e.key === "ArrowDown" && items.length > 0) {
+        e.preventDefault();
+        activeIndex = (activeIndex + 1) % items.length;
+        updateActiveOption(items);
+      } else if (e.key === "ArrowUp" && items.length > 0) {
+        e.preventDefault();
+        activeIndex = activeIndex <= 0 ? items.length - 1 : activeIndex - 1;
+        updateActiveOption(items);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const target = activeIndex >= 0 ? items[activeIndex] : items[0];
+        if (target) target.click();
+      }
+    });
+
+    document.addEventListener("click", (e) => {
+      if (pickerEl && !pickerEl.contains(e.target)) closeDropdown();
+    });
+  }
+
+  return {
+    getValue: getCleanValue,
+    setValue(locs) {
+      selectedLocations = Array.isArray(locs) ? locs.map((l) => ({ ...l })) : [];
+      if (inputEl) inputEl.value = "";
+      closeDropdown();
+      render();
+    },
+    reset() {
+      selectedLocations = [];
+      if (inputEl) inputEl.value = "";
+      closeDropdown();
+      render();
+    },
+  };
+}
+
+// ============================================================================
+// Cross-Entity Filter Bar & Navigation Helpers
+// ============================================================================
+
+function renderContextFilterBar(barId, contextFilter, onClear) {
+  const bar = document.getElementById(barId);
+  if (!bar) return;
+  if (!contextFilter) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.innerHTML = `
+    <span class="context-filter-chip">
+      <span>Filtered by ${escapeHtml(contextFilter.label)}</span>
+      <span class="context-filter-count">${contextFilter.ids.size}</span>
+    </span>
+    <button type="button" class="btn-clear-context-filter">&times; Clear filter</button>
+  `;
+  bar.querySelector(".btn-clear-context-filter")?.addEventListener("click", onClear);
+  bar.classList.remove("hidden");
+}
+
+function attemptDialogCloseAndRun(dialogKey, callback) {
+  const ctrl = dialogControllers[dialogKey];
+  if (!ctrl) {
+    callback();
+    return;
+  }
+  if (ctrl.syncDirtyState()) {
+    ctrl.dialog.classList.add("is-confirming-discard");
+    ctrl.dialog.querySelector(".js-dialog-discard")?.focus();
+    return;
+  }
+  ctrl.forceClose("navigate");
+  callback();
+}
+
+function applyCasesContextFilter(label, ids) {
+  state.casesContextFilter = { label, ids: new Set(ids.map(Number)) };
+  activateTab("cases");
+  renderCasesTable();
+}
+
+async function applyOrgsContextFilter(label, ids) {
+  state.orgsContextFilter = { label, ids: new Set(ids.map(Number)) };
+  activateTab("organisations");
+  if (!state.orgsLoaded && !state.orgsLoading) {
+    await loadOrganisationsData();
+  }
+  renderOrganisationsTable();
+}
+
+async function applyPartsContextFilter(label, ids) {
+  state.partsContextFilter = { label, ids: new Set(ids.map(Number)) };
+  activateTab("participants");
+  if (!state.partsLoaded && !state.partsLoading) {
+    await loadParticipantsData();
+  }
+  renderParticipantsTable();
+}
+
+// ============================================================================
 // Shared Native <dialog> Controller (Modern Web Guidance)
 // ============================================================================
 
@@ -712,9 +1054,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   initCasesTableEvents();
   initOrgsTableEvents();
   initLocsTableEvents();
+  initParticipantsTableEvents();
   initCaseEditModal();
   initOrgEditModal();
   initLocEditModal();
+  initParticipantEditModal();
+  initAlertsPrefsModal();
   initGateFormEvents();
 
   if (!window.PaveAuth) {
@@ -800,6 +1145,8 @@ function showLoginGate(errorMsg = "", noAccessUser = null) {
     }
     if (authDivider) authDivider.classList.remove("hidden");
   }
+  document.getElementById("kanbanAlertsBtn")?.classList.add("hidden");
+  document.getElementById("kanbanAlertsDivider")?.classList.add("hidden");
 }
 
 function showWorkspace() {
@@ -817,6 +1164,8 @@ function showWorkspace() {
   if (badge) badge.classList.remove("hidden");
   if (authBtn) authBtn.classList.add("hidden");
   if (authDivider) authDivider.classList.add("hidden");
+  document.getElementById("kanbanAlertsBtn")?.classList.remove("hidden");
+  document.getElementById("kanbanAlertsDivider")?.classList.remove("hidden");
 
   if (state.currentUser) {
     const name = (state.currentUser.displayName || "").trim();
@@ -848,6 +1197,11 @@ async function logoutKanban() {
   state.orgsLoaded = false;
   state.locations = [];
   state.locsLoaded = false;
+  state.participants = [];
+  state.partsLoaded = false;
+  state.casesContextFilter = null;
+  state.orgsContextFilter = null;
+  state.partsContextFilter = null;
   showLoginGate();
   showToast("You have been signed out.", "info");
 }
@@ -925,6 +1279,8 @@ function activateTab(tabName, { updateHash = true } = {}) {
     loadOrganisationsData();
   } else if (target === "locations" && !state.locsLoaded && !state.locsLoading) {
     loadLocationsData();
+  } else if (target === "participants" && !state.partsLoaded && !state.partsLoading) {
+    loadParticipantsData();
   } else if (target === "cases") {
     renderCasesTable();
   }
@@ -935,12 +1291,14 @@ function updateTabCountBadges() {
   const cCases = document.getElementById("tabCountCases");
   const cOrgs = document.getElementById("tabCountOrgs");
   const cLocs = document.getElementById("tabCountLocs");
+  const cParts = document.getElementById("tabCountParts");
 
   const caseCount = state.cases.length;
   if (cKanban) cKanban.textContent = String(caseCount);
   if (cCases) cCases.textContent = String(caseCount);
   if (cOrgs) cOrgs.textContent = state.orgsLoaded ? String(state.organisations.length) : "–";
   if (cLocs) cLocs.textContent = state.locsLoaded ? String(state.locations.length) : "–";
+  if (cParts) cParts.textContent = state.partsLoaded ? String(state.participants.length) : "–";
 }
 
 // ============================================================================
@@ -1594,6 +1952,9 @@ function initToolbarEventListeners() {
 
 function getFilteredCasesForTable() {
   return state.cases.filter((c) => {
+    if (state.casesContextFilter && !state.casesContextFilter.ids.has(Number(c.id))) {
+      return false;
+    }
     if (!matchesCaseSearch(c, state.casesSearch)) return false;
     if (
       state.casesStatusFilter !== "all" &&
@@ -1622,9 +1983,15 @@ function renderCasesTable() {
   const resetBtn = document.getElementById("casesResetFiltersBtn");
   if (!tbody || !table) return;
 
+  renderContextFilterBar("casesContextChipBar", state.casesContextFilter, () => {
+    state.casesContextFilter = null;
+    renderCasesTable();
+  });
+
   const total = state.cases.length;
   const filtered = getFilteredCasesForTable();
   const isFiltered =
+    Boolean(state.casesContextFilter) ||
     Boolean(state.casesSearch) ||
     state.casesStatusFilter !== "all" ||
     state.casesAssigneeFilter !== "all" ||
@@ -1782,6 +2149,7 @@ function initCasesTableEvents() {
     state.casesAssigneeFilter = "all";
     state.casesCurationFilter = "all";
     state.casesNextActionFilter = "all";
+    state.casesContextFilter = null;
     if (searchInput) searchInput.value = "";
     clearBtn?.classList.add("hidden");
     if (statusSelect) statusSelect.value = "all";
@@ -1848,6 +2216,9 @@ async function loadOrganisationsData() {
 function getFilteredOrganisations() {
   const query = (state.orgsSearch || "").trim().toLowerCase();
   return state.organisations.filter((org) => {
+    if (state.orgsContextFilter && !state.orgsContextFilter.ids.has(Number(org.id))) {
+      return false;
+    }
     if (query) {
       const nameMatch = (org.name || "").toLowerCase().includes(query);
       const webMatch = (org.website || "").toLowerCase().includes(query);
@@ -1887,7 +2258,12 @@ function renderOrganisationsTable() {
 
   const total = state.organisations.length;
   const filtered = getFilteredOrganisations();
+  renderContextFilterBar("orgsContextChipBar", state.orgsContextFilter, () => {
+    state.orgsContextFilter = null;
+    renderOrganisationsTable();
+  });
   const isFiltered =
+    Boolean(state.orgsContextFilter) ||
     Boolean(state.orgsSearch) ||
     state.orgsTypeFilter !== "all" ||
     state.orgsQualityFilter !== "all";
@@ -2748,11 +3124,13 @@ function syncOrgModalWebsitePreview() {
   link.classList.toggle("is-empty", !valid);
 }
 
-function openOrgEditModal(orgId) {
+async function openOrgEditModal(orgId) {
   const org = state.organisations.find((o) => Number(o.id) === Number(orgId));
   if (!org) return;
 
+  const token = ++orgModalState.usageToken;
   orgModalState.id = org.id;
+  orgModalState.usageCaseIds = [];
   document.getElementById("orgEditIdBadge").textContent = `#${org.id}`;
   document.getElementById("orgEditError").classList.add("hidden");
   document.getElementById("editOrgName").value = org.name || "";
@@ -2769,11 +3147,77 @@ function openOrgEditModal(orgId) {
   }).join("");
 
   const caseCount = Number(org.caseCount || 0);
-  document.getElementById("editOrgMeta").textContent =
-    caseCount > 0 ? `Linked to ${caseCount} case${caseCount === 1 ? "" : "s"}.` : "Not currently linked to any cases.";
+  const metaEl = document.getElementById("editOrgMeta");
+  const filterBtn = document.getElementById("orgFilterCasesBtn");
+  const usageListEl = document.getElementById("orgUsageList");
+  metaEl.textContent =
+    caseCount > 0 ? `Linked to ${caseCount} case${caseCount === 1 ? "" : "s"}` : "Not linked to any cases";
+  filterBtn?.classList.add("hidden");
+  if (usageListEl) {
+    usageListEl.innerHTML =
+      caseCount > 0
+        ? `<p class="dialog-usage-empty">Loading linked cases...</p>`
+        : `<p class="dialog-usage-empty">No linked cases yet.</p>`;
+  }
 
   orgModalState.snapshot = readOrgModalValues();
   dialogControllers.org?.open();
+
+  if (caseCount === 0) return;
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch(`/api/admin/organisations/usage?id=${encodeURIComponent(org.id)}`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (token !== orgModalState.usageToken) return;
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const cases = Array.isArray(data.cases) ? data.cases : [];
+    orgModalState.usageCaseIds = cases.map((c) => c.id);
+    metaEl.textContent =
+      cases.length > 0
+        ? `Linked to ${cases.length} case${cases.length === 1 ? "" : "s"}`
+        : "Not linked to any cases";
+
+    if (filterBtn) {
+      filterBtn.classList.toggle("hidden", cases.length === 0);
+    }
+
+    if (usageListEl) {
+      if (cases.length === 0) {
+        usageListEl.innerHTML = `<p class="dialog-usage-empty">No linked cases yet.</p>`;
+      } else {
+        usageListEl.innerHTML = cases
+          .map((c) => {
+            const statusClass = `status-${(c.workflowStatus || "Nomination").toLowerCase().replace(/\s+/g, "-")}`;
+            const roleBadges = (Array.isArray(c.roles) ? c.roles : [])
+              .map((r) => `<span class="usage-role-pill role-${escapeHtml(r)}">${escapeHtml(r)}</span>`)
+              .join("");
+            return `
+              <div class="dialog-usage-item">
+                <div class="dialog-usage-item-main">
+                  <span class="card-id-badge">#${c.id}</span>
+                  <button type="button" class="dialog-usage-item-btn js-usage-open-case" data-case-id="${c.id}">
+                    ${escapeHtml(c.projectTitle)}
+                  </button>
+                </div>
+                <div class="dialog-usage-item-meta">
+                  ${roleBadges}
+                  <span class="card-status-badge ${statusClass}">${escapeHtml(c.workflowStatus)}</span>
+                  <a href="/?id=${c.id}" target="_blank" rel="noopener noreferrer" class="btn-card-open" title="Open full editor">Form &#8599;</a>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+  } catch (err) {
+    if (token !== orgModalState.usageToken) return;
+    if (usageListEl) {
+      usageListEl.innerHTML = `<p class="dialog-usage-empty">Failed to load linked cases: ${escapeHtml(err.message)}</p>`;
+    }
+  }
 }
 
 function initOrgEditModal() {
@@ -2794,10 +3238,26 @@ function initOrgEditModal() {
   dialogControllers.org = initModalDialogController(dialog, {
     isDirtyCheck: isOrgModalDirty,
     onReset() {
-      orgModalState = { id: null, snapshot: null };
+      orgModalState = { id: null, snapshot: null, usageToken: orgModalState.usageToken + 1, usageCaseIds: [] };
       editOrgLocPicker?.reset();
       errEl?.classList.add("hidden");
     },
+  });
+
+  document.getElementById("orgFilterCasesBtn")?.addEventListener("click", () => {
+    const org = state.organisations.find((o) => Number(o.id) === Number(orgModalState.id));
+    const ids = [...orgModalState.usageCaseIds];
+    if (!org || ids.length === 0) return;
+    attemptDialogCloseAndRun("org", () => {
+      applyCasesContextFilter(`Organisation: ${org.name}`, ids);
+    });
+  });
+
+  document.getElementById("orgUsageList")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".js-usage-open-case");
+    if (!btn) return;
+    const caseId = Number(btn.getAttribute("data-case-id"));
+    attemptDialogCloseAndRun("org", () => openCaseEditModal(caseId));
   });
 
   form?.addEventListener("input", () => {
@@ -2881,10 +3341,11 @@ function isLocModalDirty() {
   return JSON.stringify(readLocModalValues()) !== JSON.stringify(locModalState.snapshot);
 }
 
-function openLocEditModal(locId) {
+async function openLocEditModal(locId) {
   const loc = state.locations.find((l) => Number(l.id) === Number(locId));
   if (!loc) return;
 
+  const token = ++locModalState.usageToken;
   locModalState.id = loc.id;
   document.getElementById("locEditIdBadge").textContent = `#${loc.id}`;
   document.getElementById("locEditError").classList.add("hidden");
@@ -2899,11 +3360,148 @@ function openLocEditModal(locId) {
   const cCount = Number(loc.caseCount || 0);
   const oCount = Number(loc.orgCount || 0);
   const pCount = Number(loc.participantCount || 0);
-  document.getElementById("editLocMeta").textContent =
-    `Used by ${cCount} case${cCount === 1 ? "" : "s"} · ${oCount} organisation${oCount === 1 ? "" : "s"} · ${pCount} participant${pCount === 1 ? "" : "s"}.`;
+  const total = cCount + oCount + pCount;
+  const metaEl = document.getElementById("editLocMeta");
+  const groupsEl = document.getElementById("locUsageGroups");
+
+  metaEl.textContent =
+    total > 0
+      ? `Used by ${cCount} case${cCount === 1 ? "" : "s"} · ${oCount} organisation${oCount === 1 ? "" : "s"} · ${pCount} participant${pCount === 1 ? "" : "s"}`
+      : "Not currently linked to any records";
+  if (groupsEl) {
+    groupsEl.innerHTML =
+      total > 0
+        ? `<p class="dialog-usage-empty">Loading linked records...</p>`
+        : `<p class="dialog-usage-empty">No linked cases, organisations, or participants yet.</p>`;
+  }
 
   locModalState.snapshot = readLocModalValues();
   dialogControllers.loc?.open();
+
+  if (total === 0) return;
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch(`/api/admin/locations/usage?id=${encodeURIComponent(loc.id)}`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (token !== locModalState.usageToken) return;
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const cases = Array.isArray(data.cases) ? data.cases : [];
+    const orgs = Array.isArray(data.organisations) ? data.organisations : [];
+    const parts = Array.isArray(data.participants) ? data.participants : [];
+
+    metaEl.textContent =
+      `Used by ${cases.length} case${cases.length === 1 ? "" : "s"} · ${orgs.length} organisation${orgs.length === 1 ? "" : "s"} · ${parts.length} participant${parts.length === 1 ? "" : "s"}`;
+
+    if (!groupsEl) return;
+    const sections = [];
+
+    if (cases.length > 0) {
+      const itemsHtml = cases
+        .map((c) => {
+          const statusClass = `status-${(c.workflowStatus || "Nomination").toLowerCase().replace(/\s+/g, "-")}`;
+          return `
+            <div class="dialog-usage-item">
+              <div class="dialog-usage-item-main">
+                <span class="card-id-badge">#${c.id}</span>
+                <button type="button" class="dialog-usage-item-btn js-loc-open-case" data-case-id="${c.id}">
+                  ${escapeHtml(c.projectTitle)}
+                </button>
+              </div>
+              <div class="dialog-usage-item-meta">
+                <span class="card-status-badge ${statusClass}">${escapeHtml(c.workflowStatus)}</span>
+                <a href="/?id=${c.id}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Form &#8599;</a>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+      sections.push(`
+        <div class="dialog-usage-group">
+          <div class="dialog-usage-group-head">
+            <span class="dialog-usage-group-title">Cases (${cases.length})</span>
+            <button type="button" class="btn-usage-jump js-loc-filter-cases" data-ids="${cases.map((c) => c.id).join(",")}">Filter in Cases &rarr;</button>
+          </div>
+          <div class="dialog-usage-list">${itemsHtml}</div>
+        </div>
+      `);
+    }
+
+    if (orgs.length > 0) {
+      const itemsHtml = orgs
+        .map((o) => {
+          const types = Array.isArray(o.type) ? o.type.join(", ") : "";
+          return `
+            <div class="dialog-usage-item">
+              <div class="dialog-usage-item-main">
+                <span class="card-id-badge">#${o.id}</span>
+                <button type="button" class="dialog-usage-item-btn js-loc-open-org" data-org-id="${o.id}">
+                  ${escapeHtml(o.name)}
+                </button>
+              </div>
+              <div class="dialog-usage-item-meta">
+                ${types ? `<span class="dialog-usage-sub">${escapeHtml(types)}</span>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+      sections.push(`
+        <div class="dialog-usage-group">
+          <div class="dialog-usage-group-head">
+            <span class="dialog-usage-group-title">Organisations (${orgs.length})</span>
+            <button type="button" class="btn-usage-jump js-loc-filter-orgs" data-ids="${orgs.map((o) => o.id).join(",")}">Filter in Organisations &rarr;</button>
+          </div>
+          <div class="dialog-usage-list">${itemsHtml}</div>
+        </div>
+      `);
+    }
+
+    if (parts.length > 0) {
+      const itemsHtml = parts
+        .map((p) => {
+          const parentCases = Array.isArray(p.cases) ? p.cases : [];
+          const parentText = parentCases.map((c) => `#${c.id} ${c.projectTitle}`).join(", ");
+          const firstCase = parentCases[0];
+          return `
+            <div class="dialog-usage-item">
+              <div class="dialog-usage-item-main">
+                <span class="card-id-badge">#${p.id}</span>
+                <button type="button" class="dialog-usage-item-btn js-loc-open-part" data-part-id="${p.id}">
+                  ${escapeHtml(p.groupDescription)}
+                </button>
+                ${parentText ? `<span class="dialog-usage-sub" title="${escapeHtml(parentText)}">(${escapeHtml(parentText)})</span>` : ""}
+              </div>
+              <div class="dialog-usage-item-meta">
+                ${p.participantCount !== null ? `<span class="table-counts-badge">${Number(p.participantCount)} ppl</span>` : ""}
+                ${firstCase ? `<a href="/?id=${firstCase.id}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Form &#8599;</a>` : ""}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+      sections.push(`
+        <div class="dialog-usage-group">
+          <div class="dialog-usage-group-head">
+            <span class="dialog-usage-group-title">Participant Groups (${parts.length})</span>
+            <button type="button" class="btn-usage-jump js-loc-filter-parts" data-ids="${parts.map((p) => p.id).join(",")}">Filter in Participants &rarr;</button>
+          </div>
+          <div class="dialog-usage-list">${itemsHtml}</div>
+        </div>
+      `);
+    }
+
+    groupsEl.innerHTML =
+      sections.length > 0
+        ? sections.join("")
+        : `<p class="dialog-usage-empty">No linked cases, organisations, or participants yet.</p>`;
+  } catch (err) {
+    if (token !== locModalState.usageToken) return;
+    if (groupsEl) {
+      groupsEl.innerHTML = `<p class="dialog-usage-empty">Failed to load linked records: ${escapeHtml(err.message)}</p>`;
+    }
+  }
 }
 
 function initLocEditModal() {
@@ -2917,10 +3515,57 @@ function initLocEditModal() {
   dialogControllers.loc = initModalDialogController(dialog, {
     isDirtyCheck: isLocModalDirty,
     onReset() {
-      locModalState = { id: null, snapshot: null };
+      locModalState = { id: null, snapshot: null, usageToken: locModalState.usageToken + 1 };
       errEl?.classList.add("hidden");
       if (geoStatus) geoStatus.textContent = "";
     },
+  });
+
+  document.getElementById("locUsageGroups")?.addEventListener("click", (e) => {
+    const loc = state.locations.find((l) => Number(l.id) === Number(locModalState.id));
+    const label = loc ? `Location: ${loc.name}` : "Location";
+
+    const filterCasesBtn = e.target.closest(".js-loc-filter-cases");
+    if (filterCasesBtn) {
+      const ids = filterCasesBtn.getAttribute("data-ids").split(",").filter(Boolean).map(Number);
+      attemptDialogCloseAndRun("loc", () => applyCasesContextFilter(label, ids));
+      return;
+    }
+    const filterOrgsBtn = e.target.closest(".js-loc-filter-orgs");
+    if (filterOrgsBtn) {
+      const ids = filterOrgsBtn.getAttribute("data-ids").split(",").filter(Boolean).map(Number);
+      attemptDialogCloseAndRun("loc", () => applyOrgsContextFilter(label, ids));
+      return;
+    }
+    const filterPartsBtn = e.target.closest(".js-loc-filter-parts");
+    if (filterPartsBtn) {
+      const ids = filterPartsBtn.getAttribute("data-ids").split(",").filter(Boolean).map(Number);
+      attemptDialogCloseAndRun("loc", () => applyPartsContextFilter(label, ids));
+      return;
+    }
+    const openCaseBtn = e.target.closest(".js-loc-open-case");
+    if (openCaseBtn) {
+      const cid = Number(openCaseBtn.getAttribute("data-case-id"));
+      attemptDialogCloseAndRun("loc", () => openCaseEditModal(cid));
+      return;
+    }
+    const openOrgBtn = e.target.closest(".js-loc-open-org");
+    if (openOrgBtn) {
+      const oid = Number(openOrgBtn.getAttribute("data-org-id"));
+      attemptDialogCloseAndRun("loc", async () => {
+        if (!state.orgsLoaded && !state.orgsLoading) await loadOrganisationsData();
+        openOrgEditModal(oid);
+      });
+      return;
+    }
+    const openPartBtn = e.target.closest(".js-loc-open-part");
+    if (openPartBtn) {
+      const pid = Number(openPartBtn.getAttribute("data-part-id"));
+      attemptDialogCloseAndRun("loc", async () => {
+        if (!state.partsLoaded && !state.partsLoading) await loadParticipantsData();
+        openParticipantEditModal(pid);
+      });
+    }
   });
 
   form?.addEventListener("input", () => dialogControllers.loc?.syncDirtyState());
@@ -3028,6 +3673,570 @@ function initLocEditModal() {
       locModalState.snapshot = readLocModalValues();
       dialogControllers.loc?.forceClose("saved");
       showToast(`Saved location "${curr.name}".`, "success");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Changes";
+    }
+  });
+}
+
+// ============================================================================
+// MODAL 4: Email Alerts Preferences Dialog
+// ============================================================================
+
+function showAlertsBanner(message, type = "loading") {
+  const banner = document.getElementById("alertsStatusBanner");
+  if (!banner) return;
+  if (!message) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  banner.textContent = message;
+  banner.className = `dialog-banner is-${type}`;
+}
+
+function renderAlertsLastDelivery(lastDelivery) {
+  const el = document.getElementById("alertsLastDelivery");
+  if (!el) return;
+  if (!lastDelivery) {
+    el.classList.add("hidden");
+    el.textContent = "";
+    return;
+  }
+  const when = formatRelativeTime(lastDelivery.createdAt);
+  const full = formatFullDateTime(lastDelivery.createdAt);
+  if (lastDelivery.status === "sent") {
+    el.textContent = `Last email (${lastDelivery.eventType}) sent ${when}.`;
+  } else {
+    el.textContent = `Last email (${lastDelivery.eventType}) ${lastDelivery.status} ${when}: ${lastDelivery.errorMessage || "Unknown error"}`;
+  }
+  el.title = full;
+  el.classList.remove("hidden");
+}
+
+async function openAlertsPrefsModal() {
+  const checkbox = document.getElementById("alertsNewSubCheckbox");
+  const emailEl = document.getElementById("alertsEmailDisplay");
+  const fromEl = document.getElementById("alertsFromDisplay");
+  const saveBtn = document.getElementById("alertsSaveBtn");
+  const testBtn = document.getElementById("alertsTestBtn");
+
+  alertsModalState.snapshot = null;
+  if (emailEl) emailEl.textContent = state.currentUser?.email || "Unknown";
+  if (checkbox) checkbox.checked = false;
+  if (saveBtn) saveBtn.disabled = true;
+  if (testBtn) testBtn.disabled = true;
+  renderAlertsLastDelivery(null);
+  showAlertsBanner("Loading alert preferences...", "loading");
+  dialogControllers.alerts?.open();
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch("/api/notifications/prefs", { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    if (emailEl && data.email) emailEl.textContent = data.email;
+    if (fromEl && data.fromAddress) fromEl.textContent = data.fromAddress;
+    const optedIn = Boolean(data.notifyNewSubmissions);
+    if (checkbox) checkbox.checked = optedIn;
+    alertsModalState.snapshot = optedIn;
+    renderAlertsLastDelivery(data.lastDelivery);
+    showAlertsBanner(
+      data.notificationsEnabled === false
+        ? "Notifications are currently disabled in this environment."
+        : "",
+      "loading"
+    );
+    if (saveBtn) saveBtn.disabled = false;
+    if (testBtn) testBtn.disabled = false;
+  } catch (err) {
+    showAlertsBanner(`Failed to load preferences: ${err.message}`, "error");
+  }
+}
+
+function initAlertsPrefsModal() {
+  const dialog = document.getElementById("alertsPrefsDialog");
+  const form = document.getElementById("alertsPrefsForm");
+  const checkbox = document.getElementById("alertsNewSubCheckbox");
+  const saveBtn = document.getElementById("alertsSaveBtn");
+  const testBtn = document.getElementById("alertsTestBtn");
+
+  dialogControllers.alerts = initModalDialogController(dialog, {
+    isDirtyCheck: () => {
+      if (alertsModalState.snapshot === null) return false;
+      return Boolean(checkbox?.checked) !== alertsModalState.snapshot;
+    },
+    onReset() {
+      alertsModalState = { snapshot: null };
+      showAlertsBanner("");
+      renderAlertsLastDelivery(null);
+    },
+  });
+
+  document.getElementById("kanbanAlertsBtn")?.addEventListener("click", openAlertsPrefsModal);
+  checkbox?.addEventListener("change", () => dialogControllers.alerts?.syncDirtyState());
+
+  testBtn?.addEventListener("click", async () => {
+    if (!testBtn) return;
+    testBtn.disabled = true;
+    const origLabel = testBtn.textContent;
+    testBtn.textContent = "Sending...";
+    showAlertsBanner("Sending test email...", "loading");
+
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/notifications/test", { method: "POST", headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      showAlertsBanner(`Test email sent to ${data.to}. Check your inbox (and spam folder).`, "success");
+      renderAlertsLastDelivery({ eventType: "test", status: "sent", createdAt: new Date().toISOString() });
+      showToast("Test email sent.", "success");
+    } catch (err) {
+      showAlertsBanner(`Test send failed: ${err.message}`, "error");
+      renderAlertsLastDelivery({
+        eventType: "test",
+        status: "failed",
+        errorMessage: err.message,
+        createdAt: new Date().toISOString(),
+      });
+    } finally {
+      testBtn.disabled = false;
+      testBtn.textContent = origLabel;
+    }
+  });
+
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!checkbox || !saveBtn) return;
+
+    const notifyNewSubmissions = Boolean(checkbox.checked);
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    showAlertsBanner("");
+
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/notifications/prefs", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ notifyNewSubmissions }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      alertsModalState.snapshot = Boolean(data.notifyNewSubmissions);
+      dialogControllers.alerts?.syncDirtyState();
+      dialogControllers.alerts?.forceClose("saved");
+      showToast(
+        notifyNewSubmissions
+          ? "Subscribed to new case submission alerts."
+          : "Unsubscribed from new case submission alerts.",
+        "success"
+      );
+    } catch (err) {
+      showAlertsBanner(`Failed to save preferences: ${err.message}`, "error");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save";
+    }
+  });
+}
+
+// ============================================================================
+// PANEL 5: Participants Table & Edit Participant Modal
+// ============================================================================
+
+async function loadParticipantsData() {
+  if (state.partsLoading) return;
+  state.partsLoading = true;
+  const tbody = document.getElementById("partsTableBody");
+  const statsBadge = document.getElementById("partsStatsBadge");
+  if (statsBadge) statsBadge.textContent = "Loading participants...";
+  if (tbody && !state.partsLoaded) {
+    tbody.innerHTML = `<tr><td colspan="9" class="table-empty-cell">Loading participant groups...</td></tr>`;
+  }
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch("/api/admin/participants", { headers });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.participants = Array.isArray(data.list) ? data.list : [];
+    state.partsLoaded = true;
+    updateTabCountBadges();
+    renderParticipantsTable();
+  } catch (err) {
+    console.error("Failed to load participants:", err);
+    showToast(`Failed to load participants: ${err.message}`, "error");
+    if (statsBadge) statsBadge.textContent = "Error loading";
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="9" class="table-empty-cell">Failed to load participants: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  } finally {
+    state.partsLoading = false;
+  }
+}
+
+function getFilteredParticipants() {
+  const query = (state.partsSearch || "").trim().toLowerCase();
+  return state.participants.filter((p) => {
+    if (state.partsContextFilter && !state.partsContextFilter.ids.has(Number(p.id))) {
+      return false;
+    }
+    if (query) {
+      const descMatch = (p.groupDescription || "").toLowerCase().includes(query);
+      const targetMatch = (p.targetPopulation || "").toLowerCase().includes(query);
+      const geoMatch = (p.geographicOrigin || "").toLowerCase().includes(query);
+      const locMatch = Array.isArray(p.locations) && p.locations.some((l) => (l.name || "").toLowerCase().includes(query));
+      const caseMatch = Array.isArray(p.cases) && p.cases.some((c) => (c.projectTitle || "").toLowerCase().includes(query) || String(c.id).includes(query));
+      const idMatch = String(p.id).includes(query);
+      if (!descMatch && !targetMatch && !geoMatch && !locMatch && !caseMatch && !idMatch) return false;
+    }
+
+    const rec = (p.recruitmentMethod || "").trim();
+    if (state.partsRecruitmentFilter === "none") {
+      if (rec !== "") return false;
+    } else if (state.partsRecruitmentFilter !== "all") {
+      if (rec.toLowerCase() !== state.partsRecruitmentFilter.toLowerCase()) return false;
+    }
+
+    if (state.partsQualityFilter === "missing-location" && Array.isArray(p.locations) && p.locations.length > 0) return false;
+    if (state.partsQualityFilter === "missing-count" && p.participantCount !== null && p.participantCount !== undefined) return false;
+    if (state.partsQualityFilter === "unlinked" && Array.isArray(p.cases) && p.cases.length > 0) return false;
+
+    return true;
+  });
+}
+
+function renderParticipantsTable() {
+  const tbody = document.getElementById("partsTableBody");
+  const table = document.getElementById("participantsTable");
+  const statsBadge = document.getElementById("partsStatsBadge");
+  const resetBtn = document.getElementById("partsResetFiltersBtn");
+  if (!tbody || !table || !state.partsLoaded) return;
+
+  renderContextFilterBar("partsContextChipBar", state.partsContextFilter, () => {
+    state.partsContextFilter = null;
+    renderParticipantsTable();
+  });
+
+  const total = state.participants.length;
+  const filtered = getFilteredParticipants();
+  const isFiltered =
+    Boolean(state.partsContextFilter) ||
+    Boolean(state.partsSearch) ||
+    state.partsRecruitmentFilter !== "all" ||
+    state.partsQualityFilter !== "all";
+
+  if (statsBadge) {
+    statsBadge.textContent = isFiltered
+      ? `Showing ${filtered.length} of ${total} groups`
+      : `${total} group${total === 1 ? "" : "s"}`;
+  }
+  resetBtn?.classList.toggle("hidden", !isFiltered);
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" class="table-empty-cell">${
+      total === 0 ? "No participant groups yet." : "No participant groups match the current filters."
+    }</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((p) => {
+      const cases = Array.isArray(p.cases) ? p.cases : [];
+      const casesSort = cases.map((c) => `#${c.id} ${c.projectTitle}`).join(", ");
+      const casesHtml =
+        cases.length > 0
+          ? cases
+              .map(
+                (c) =>
+                  `<a href="/?id=${c.id}" target="_blank" rel="noopener noreferrer" class="table-link-ext" title="Open Case #${c.id} in full editor">#${c.id} ${escapeHtml(c.projectTitle)}</a>`
+              )
+              .join("<br>")
+          : `<span class="usage-zero">Unlinked</span>`;
+
+      const methods = Array.isArray(p.engagementMethods) ? p.engagementMethods : [];
+      const methodsHtml =
+        methods.length > 0
+          ? `<div class="table-tag-list">${methods.map((m) => `<span class="table-mini-tag">${escapeHtml(m)}</span>`).join("")}</div>`
+          : `<span class="muted-dash">&ndash;</span>`;
+
+      const locs = Array.isArray(p.locations) ? p.locations : [];
+      const locsSort = locs.map((l) => l.name).join(", ");
+      const locsHtml =
+        locs.length > 0
+          ? locs
+              .map(
+                (l) =>
+                  `${escapeHtml(l.name)}${l.countryCode ? ` <span class="table-cc-badge">${escapeHtml(l.countryCode)}</span>` : ""}`
+              )
+              .join(", ")
+          : `<span class="muted-dash">&ndash;</span>`;
+
+      const hasCount = p.participantCount !== null && p.participantCount !== undefined;
+      const hasHours = p.engagementHours !== null && p.engagementHours !== undefined;
+      const updatedIso = p.updatedAt || p.createdAt || "";
+      const updatedMs = updatedIso ? new Date(updatedIso).getTime() : "";
+
+      return `
+        <tr class="is-clickable" data-part-id="${p.id}">
+          <td class="col-id" data-value="${p.id}">#${p.id}</td>
+          <td class="col-part-desc" data-value="${escapeHtml(p.groupDescription || "")}">
+            <button type="button" class="table-row-trigger js-edit-part" data-part-id="${p.id}">
+              ${escapeHtml(p.groupDescription || "Participant Group")}
+            </button>
+            ${p.targetPopulation ? `<div class="table-case-meta">${escapeHtml(p.targetPopulation)}</div>` : ""}
+          </td>
+          <td class="col-part-cases" data-value="${escapeHtml(casesSort)}">${casesHtml}</td>
+          <td class="col-part-num" data-value="${hasCount ? p.participantCount : ""}">
+            ${hasCount ? Number(p.participantCount).toLocaleString() : `<span class="muted-dash">&ndash;</span>`}
+          </td>
+          <td class="col-part-num" data-value="${hasHours ? p.engagementHours : ""}">
+            ${hasHours ? escapeHtml(String(p.engagementHours)) : `<span class="muted-dash">&ndash;</span>`}
+          </td>
+          <td class="col-part-rec" data-value="${escapeHtml(p.recruitmentMethod || "")}">
+            ${p.recruitmentMethod ? escapeHtml(p.recruitmentMethod) : `<span class="muted-dash">&ndash;</span>`}
+          </td>
+          <td class="col-part-methods" data-value="${escapeHtml(methods.join(", "))}">${methodsHtml}</td>
+          <td class="col-part-locs" data-value="${escapeHtml(locsSort)}">${locsHtml}</td>
+          <td class="col-updated" data-value="${updatedMs}">${formatUpdatedCellHtml(updatedIso)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  reapplyCurrentTableSort(table);
+}
+
+function initParticipantsTableEvents() {
+  const searchInput = document.getElementById("partsSearchInput");
+  const clearBtn = document.getElementById("partsSearchClearBtn");
+  const recSelect = document.getElementById("partsRecruitmentFilter");
+  const qualSelect = document.getElementById("partsQualityFilter");
+  const resetBtn = document.getElementById("partsResetFiltersBtn");
+
+  searchInput?.addEventListener("input", (e) => {
+    state.partsSearch = e.target.value;
+    clearBtn?.classList.toggle("hidden", !state.partsSearch);
+    renderParticipantsTable();
+  });
+  clearBtn?.addEventListener("click", () => {
+    if (searchInput) searchInput.value = "";
+    state.partsSearch = "";
+    clearBtn.classList.add("hidden");
+    renderParticipantsTable();
+    searchInput?.focus();
+  });
+  recSelect?.addEventListener("change", (e) => {
+    state.partsRecruitmentFilter = e.target.value;
+    renderParticipantsTable();
+  });
+  qualSelect?.addEventListener("change", (e) => {
+    state.partsQualityFilter = e.target.value;
+    renderParticipantsTable();
+  });
+  resetBtn?.addEventListener("click", () => {
+    state.partsSearch = "";
+    state.partsRecruitmentFilter = "all";
+    state.partsQualityFilter = "all";
+    state.partsContextFilter = null;
+    if (searchInput) searchInput.value = "";
+    clearBtn?.classList.add("hidden");
+    if (recSelect) recSelect.value = "all";
+    if (qualSelect) qualSelect.value = "all";
+    renderParticipantsTable();
+  });
+  document.getElementById("partsRefreshBtn")?.addEventListener("click", () => {
+    loadParticipantsData();
+    showToast("Refreshed participants.", "info");
+  });
+
+  document.getElementById("partsTableBody")?.addEventListener("click", (e) => {
+    if (e.target.closest("a")) return;
+    const tr = e.target.closest("tr[data-part-id]");
+    if (tr) openParticipantEditModal(Number(tr.getAttribute("data-part-id")));
+  });
+}
+
+function readParticipantModalValues() {
+  return {
+    groupDescription: document.getElementById("editPartDesc")?.value.trim() || "",
+    participantCount: document.getElementById("editPartCount")?.value.trim() ?? "",
+    engagementHours: document.getElementById("editPartHours")?.value.trim() ?? "",
+    recruitmentMethod: document.getElementById("editPartRecMethod")?.value || "",
+    recruitmentDescription: document.getElementById("editPartRecDesc")?.value.trim() || "",
+    targetPopulation: document.getElementById("editPartTargetPop")?.value.trim() || "",
+    geographicOrigin: document.getElementById("editPartGeoOrigin")?.value.trim() || "",
+    engagementLocations: Array.from(document.querySelectorAll('#editPartEngLocs input:checked')).map((el) => el.value).sort(),
+    engagementMethods: Array.from(document.querySelectorAll('#editPartMethods input:checked')).map((el) => el.value).sort(),
+    learningFacilitationOptions: Array.from(document.querySelectorAll('#editPartLearning input:checked')).map((el) => el.value).sort(),
+    notes: document.getElementById("editPartNotes")?.value || "",
+    locations: editPartLocPicker ? editPartLocPicker.getValue() : [],
+  };
+}
+
+function isParticipantModalDirty() {
+  if (!partModalState.snapshot) return false;
+  return JSON.stringify(readParticipantModalValues()) !== JSON.stringify(partModalState.snapshot);
+}
+
+function openParticipantEditModal(partId) {
+  const p = state.participants.find((item) => Number(item.id) === Number(partId));
+  if (!p) return;
+
+  partModalState.id = p.id;
+  document.getElementById("partEditIdBadge").textContent = `#${p.id}`;
+  document.getElementById("partEditError").classList.add("hidden");
+  document.getElementById("editPartDesc").value = p.groupDescription || "";
+  document.getElementById("editPartCount").value =
+    p.participantCount !== null && p.participantCount !== undefined ? String(p.participantCount) : "";
+  document.getElementById("editPartHours").value =
+    p.engagementHours !== null && p.engagementHours !== undefined ? String(p.engagementHours) : "";
+  document.getElementById("editPartRecMethod").value = p.recruitmentMethod || "";
+  document.getElementById("editPartRecDesc").value = p.recruitmentDescription || "";
+  document.getElementById("editPartTargetPop").value = p.targetPopulation || "";
+  document.getElementById("editPartGeoOrigin").value = p.geographicOrigin || "";
+  document.getElementById("editPartNotes").value = p.notes || "";
+
+  const formatSet = new Set(Array.isArray(p.engagementLocations) ? p.engagementLocations : []);
+  document.getElementById("editPartEngLocs").innerHTML = PARTICIPANT_FORMAT_OPTIONS.map(
+    (opt) => `<label class="org-type-pill"><input type="checkbox" value="${escapeHtml(opt)}" ${formatSet.has(opt) ? "checked" : ""}><span>${escapeHtml(opt)}</span></label>`
+  ).join("");
+
+  const methodSet = new Set(Array.isArray(p.engagementMethods) ? p.engagementMethods : []);
+  document.getElementById("editPartMethods").innerHTML = [...new Set([...PARTICIPANT_METHOD_OPTIONS, ...methodSet])]
+    .map((opt) => `<label class="org-type-pill"><input type="checkbox" value="${escapeHtml(opt)}" ${methodSet.has(opt) ? "checked" : ""}><span>${escapeHtml(opt)}</span></label>`)
+    .join("");
+
+  const learningSet = new Set(Array.isArray(p.learningFacilitationOptions) ? p.learningFacilitationOptions : []);
+  document.getElementById("editPartLearning").innerHTML = PARTICIPANT_LEARNING_OPTIONS.map(
+    (opt) => `<label class="org-type-pill"><input type="checkbox" value="${escapeHtml(opt)}" ${learningSet.has(opt) ? "checked" : ""}><span>${escapeHtml(opt)}</span></label>`
+  ).join("");
+
+  editPartLocPicker?.setValue(Array.isArray(p.locations) ? p.locations : []);
+
+  const linkedCasesEl = document.getElementById("editPartLinkedCases");
+  const cases = Array.isArray(p.cases) ? p.cases : [];
+  if (linkedCasesEl) {
+    linkedCasesEl.innerHTML =
+      cases.length > 0
+        ? cases
+            .map(
+              (c) => `
+              <div class="dialog-usage-item">
+                <div class="dialog-usage-item-main">
+                  <span class="card-id-badge">#${c.id}</span>
+                  <button type="button" class="dialog-usage-item-btn js-part-open-case" data-case-id="${c.id}">
+                    ${escapeHtml(c.projectTitle)}
+                  </button>
+                </div>
+                <div class="dialog-usage-item-meta">
+                  <a href="/?id=${c.id}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Form &#8599;</a>
+                </div>
+              </div>
+            `
+            )
+            .join("")
+        : `<p class="dialog-usage-empty">Not linked to any case.</p>`;
+  }
+
+  partModalState.snapshot = readParticipantModalValues();
+  dialogControllers.part?.open();
+}
+
+function initParticipantEditModal() {
+  const dialog = document.getElementById("participantEditDialog");
+  const form = document.getElementById("participantEditForm");
+  const errEl = document.getElementById("partEditError");
+  const saveBtn = document.getElementById("partEditSaveBtn");
+
+  editPartLocPicker = createMultiLocationPicker({
+    pickerEl: document.getElementById("editPartLocPicker"),
+    tagsEl: document.getElementById("editPartLocTags"),
+    inputEl: document.getElementById("editPartLocInput"),
+    dropdownEl: document.getElementById("editPartLocDropdown"),
+    onChange: () => dialogControllers.part?.syncDirtyState(),
+  });
+
+  dialogControllers.part = initModalDialogController(dialog, {
+    isDirtyCheck: isParticipantModalDirty,
+    onReset() {
+      partModalState = { id: null, snapshot: null };
+      editPartLocPicker?.reset();
+      errEl?.classList.add("hidden");
+    },
+  });
+
+  form?.addEventListener("input", () => dialogControllers.part?.syncDirtyState());
+  form?.addEventListener("change", () => dialogControllers.part?.syncDirtyState());
+
+  document.getElementById("editPartLinkedCases")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".js-part-open-case");
+    if (!btn) return;
+    const cid = Number(btn.getAttribute("data-case-id"));
+    attemptDialogCloseAndRun("part", () => openCaseEditModal(cid));
+  });
+
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!partModalState.id) return;
+
+    const curr = readParticipantModalValues();
+    errEl.classList.add("hidden");
+
+    if (!curr.groupDescription) {
+      errEl.textContent = "Group description is required.";
+      errEl.classList.remove("hidden");
+      document.getElementById("editPartDesc")?.focus();
+      return;
+    }
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/participants/update", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          id: partModalState.id,
+          groupDescription: curr.groupDescription,
+          participantCount: curr.participantCount === "" ? null : Number(curr.participantCount),
+          engagementHours: curr.engagementHours === "" ? null : Number(curr.engagementHours),
+          recruitmentMethod: curr.recruitmentMethod,
+          recruitmentDescription: curr.recruitmentDescription,
+          targetPopulation: curr.targetPopulation,
+          geographicOrigin: curr.geographicOrigin,
+          engagementLocations: curr.engagementLocations,
+          engagementMethods: curr.engagementMethods,
+          learningFacilitationOptions: curr.learningFacilitationOptions,
+          notes: curr.notes,
+          locations: curr.locations,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      const idx = state.participants.findIndex((p) => Number(p.id) === Number(partModalState.id));
+      if (idx !== -1 && data.participant) {
+        state.participants[idx] = data.participant;
+        (data.participant.locations || []).forEach(syncNewLocationIntoState);
+      }
+
+      renderParticipantsTable();
+      partModalState.snapshot = readParticipantModalValues();
+      dialogControllers.part?.forceClose("saved");
+      showToast(`Saved participant group "${curr.groupDescription}".`, "success");
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");

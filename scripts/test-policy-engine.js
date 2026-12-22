@@ -14,7 +14,8 @@ import {
   prepareCaseMutation,
   detectOverlappingEdits,
 } from "../src/schema/policyEngine.js";
-import { isAdminHost, extractPavePermissions } from "../src/auth/clerk.js";
+import { verifyToken } from "@clerk/backend";
+import { isAdminHost, extractPavePermissions, extractSessionToken, jwkToSpkiPem } from "../src/auth/clerk.js";
 
 console.log("Running Policy Engine & Clerk RBAC tests...\n");
 
@@ -261,6 +262,60 @@ console.log("Running Policy Engine & Clerk RBAC tests...\n");
     `package.json @clerk/backend must be >= 3.x (found "${backendVer}")`
   );
   console.log("✓ Clerk Core 3 SDK version guard passed.");
+}
+
+// 8. Public-Key JWT Verification (Zero CLERK_SECRET_KEY required)
+{
+  const bearerReq = new Request("https://pave.tools.citizens-track.org/api/auth/me", {
+    headers: { Authorization: "Bearer tok_bearer_123" },
+  });
+  assert.equal(extractSessionToken(bearerReq), "tok_bearer_123");
+
+  const cookieReq = new Request("https://pave.tools.citizens-track.org/api/auth/me", {
+    headers: { Cookie: "foo=bar; __session=tok_cookie_456; __session_abc=tok_other" },
+  });
+  assert.equal(extractSessionToken(cookieReq), "tok_cookie_456");
+
+  const suffixedCookieReq = new Request("https://pave.tools.citizens-track.org/api/auth/me", {
+    headers: { Cookie: "foo=bar; __session_xyz=tok_suffix_789" },
+  });
+  assert.equal(extractSessionToken(suffixedCookieReq), "tok_suffix_789");
+
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"]
+  );
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const pem = await jwkToSpkiPem(publicJwk);
+  assert.ok(pem.startsWith("-----BEGIN PUBLIC KEY-----\n"));
+
+  const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = b64url({ alg: "RS256", typ: "JWT", cat: "cl_B7d4PD111AAA" });
+  const payload = b64url({
+    sub: "user_test_123",
+    azp: "https://pave.tools.citizens-track.org",
+    iat: nowSec - 10,
+    exp: nowSec + 300,
+    nbf: nowSec - 10,
+    public_metadata: { permissions: ["pave:editor", "pave:curator"] },
+  });
+  const signingInput = `${header}.${payload}`;
+  const sigBuf = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    pair.privateKey,
+    new TextEncoder().encode(signingInput)
+  );
+  const jwt = `${signingInput}.${Buffer.from(sigBuf).toString("base64url")}`;
+
+  const verified = await verifyToken(jwt, {
+    jwtKey: pem,
+    authorizedParties: ["https://pave.tools.citizens-track.org"],
+  });
+  assert.equal(verified.sub, "user_test_123");
+  assert.deepEqual(extractPavePermissions(verified), ["pave:editor", "pave:curator"]);
+  console.log("✓ Public-key JWT verification (no CLERK_SECRET_KEY) passed.");
 }
 
 console.log("\nAll Policy Engine, Clerk RBAC & Concurrency tests passed! 🎉");

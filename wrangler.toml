@@ -22,12 +22,18 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads"
 binding = "UPLOADS"
 
+[[send_email]]
+name = "SEND_EMAIL"
+allowed_sender_addresses = ["notifications@pavecasebook.org"]
+
 [vars]
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
 ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
 CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
 CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
 CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
+NOTIFICATION_FROM = "notifications@pavecasebook.org"
+NOTIFICATIONS_ENABLED = "true"
 
 # Production custom domains (enable on cutover deploy or via `wrangler deploy --env production`)
 [env.production]
@@ -46,16 +52,25 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads"
 binding = "UPLOADS"
 
+[[env.production.send_email]]
+name = "SEND_EMAIL"
+allowed_sender_addresses = ["notifications@pavecasebook.org"]
+
 [env.production.vars]
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
 ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
 CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
 CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
 CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
+NOTIFICATION_FROM = "notifications@pavecasebook.org"
+NOTIFICATIONS_ENABLED = "true"
 
 # Staging environment (uses isolated dev D1 & R2)
 [env.staging]
 name = "pave-casebook-form-staging"
+routes = [
+  { pattern = "pave-staging.tools.citizens-track.org", custom_domain = true }
+]
 
 [[env.staging.d1_databases]]
 binding = "DB"
@@ -67,15 +82,24 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads-dev"
 binding = "UPLOADS"
 
+[[env.staging.send_email]]
+name = "SEND_EMAIL"
+allowed_sender_addresses = ["notifications@pavecasebook.org"]
+
 [env.staging.vars]
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
-ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
-CLERK_PUBLISHABLE_KEY = "pk_test_c29jaWFsLWFudGVhdGVyLTQ5MTguY2xlcmsuYWNjb3VudHMuZGV2JA"
-CLERK_FRONTEND_API = "https://social-anteater-4918.clerk.accounts.dev"
-CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org,http://localhost:8787,http://127.0.0.1:8787"
+ADMIN_ORIGIN = "https://pave-staging.tools.citizens-track.org"
+CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
+CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
+CLERK_AUTHORIZED_PARTIES = "https://pave-staging.tools.citizens-track.org,https://pave.tools.citizens-track.org,https://tools.citizens-track.org,http://localhost:8787,http://127.0.0.1:8787"
+NOTIFICATION_FROM = "notifications@pavecasebook.org"
+NOTIFICATIONS_ENABLED = "true"
 
-# Sensitive secrets should be set using:
-# npx wrangler secret put CLERK_SECRET_KEY
+# No secrets are required for normal sign-in or RBAC:
+# JWTs are verified using public keys from CLERK_FRONTEND_API/.well-known/jwks.json
+# (or an optional pinned public PEM via CLERK_JWT_KEY).
+#
+# Optional secret — only needed for manual curator user-directory sync (POST /api/admin/sync-users):
 # npx wrangler secret put CLERK_SECRET_KEY --env production
 # npx wrangler secret put CLERK_SECRET_KEY --env staging
 # Optional webhook secret:

@@ -1840,3 +1840,293 @@ dialog.admin-edit-dialog.is-confirming-discard .btn-toolbar-danger {
 .org-single-location-picker .btn-map-preview:hover {
   background-color: #dbeafe;
 }
+
+/* ========================================================================== */
+/* Email Alerts Preferences Dialog                                            */
+/* ========================================================================== */
+
+.alerts-email-display {
+  margin: 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.alerts-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  cursor: pointer;
+}
+
+.alerts-checkbox-row:hover {
+  background-color: #f8fafc;
+}
+
+.alerts-checkbox-row input[type="checkbox"] {
+  margin-top: 0.2rem;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--admin-accent);
+}
+
+.alerts-checkbox-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.alerts-checkbox-row strong {
+  font-size: 0.88rem;
+  color: #0f172a;
+}
+
+.alerts-checkbox-row small {
+  margin: 0;
+  font-size: 0.79rem;
+  color: #64748b;
+}
+
+.dialog-banner.is-success {
+  background-color: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.alerts-test-btn {
+  margin-right: auto;
+}
+
+/* ========================================================================== */
+/* Cross-Entity Filter Chip Bar, Inline Usage Inspector & Participants Table  */
+/* ========================================================================== */
+
+.context-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 8px;
+  background-color: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #312e81;
+  font-size: 0.84rem;
+}
+
+.context-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.context-filter-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.45rem;
+  border-radius: 9999px;
+  background-color: #c7d2fe;
+  color: #312e81;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.btn-clear-context-filter {
+  border: 1px solid #a5b4fc;
+  background-color: #ffffff;
+  color: #3730a3;
+  border-radius: 9999px;
+  padding: 0.22rem 0.65rem;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-clear-context-filter:hover {
+  background-color: #e0e7ff;
+}
+
+.dialog-field-row-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 640px) {
+  .dialog-field-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dialog-usage-section {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.dialog-usage-header,
+.dialog-usage-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.dialog-usage-title {
+  font-size: 0.81rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.dialog-usage-group-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #475569;
+}
+
+.btn-usage-jump {
+  border: 1px solid #c7d2fe;
+  background-color: #eef2ff;
+  color: #3730a3;
+  border-radius: 6px;
+  padding: 0.22rem 0.58rem;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-usage-jump:hover {
+  background-color: #e0e7ff;
+  border-color: #818cf8;
+}
+
+.dialog-usage-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.dialog-usage-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.dialog-usage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.dialog-usage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.42rem 0.6rem;
+  border-radius: 6px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 0.8rem;
+}
+
+.dialog-usage-item-main {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.dialog-usage-item-btn {
+  all: unset;
+  cursor: pointer;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.dialog-usage-item-btn:hover {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.dialog-usage-item-btn:focus-visible {
+  outline: 2px solid var(--admin-accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.dialog-usage-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.dialog-usage-sub {
+  font-size: 0.74rem;
+  color: #64748b;
+}
+
+.usage-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.42rem;
+  border-radius: 9999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: capitalize;
+  background-color: #dbeafe;
+  color: #1e40af;
+}
+
+.usage-role-pill.role-funding {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.usage-role-pill.role-involved {
+  background-color: #f1f5f9;
+  color: #475569;
+}
+
+.dialog-usage-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #64748b;
+  font-style: italic;
+}
+
+/* Participants Table Columns */
+.col-part-desc { min-width: 210px; max-width: 310px; }
+.col-part-cases { min-width: 190px; max-width: 270px; }
+.col-part-num { width: 78px; font-variant-numeric: tabular-nums; }
+.col-part-rec { min-width: 145px; }
+.col-part-methods { min-width: 180px; max-width: 260px; }
+.col-part-locs { min-width: 165px; max-width: 240px; }

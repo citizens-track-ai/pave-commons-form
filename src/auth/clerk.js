@@ -121,8 +121,119 @@ function unauthenticatedResult(reason, extras = {}) {
 }
 
 /**
+ * Convert an RSA public JWK into a standard SPKI PEM string using Web Crypto.
+ */
+export async function jwkToSpkiPem(jwk) {
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    true,
+    ["verify"]
+  );
+  const spki = await crypto.subtle.exportKey("spki", key);
+  const bytes = new Uint8Array(spki);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const b64 = btoa(binary);
+  const lines = b64.match(/.{1,64}/g) || [b64];
+  return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`;
+}
+
+const JWKS_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+const jwksCache = new Map();
+
+function deriveClerkFrontendApi(env) {
+  const configured = (env?.CLERK_FRONTEND_API || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const pk = (env?.CLERK_PUBLISHABLE_KEY || "").trim();
+  const encoded = pk.split("_")[2];
+  if (encoded) {
+    try {
+      const decoded = atob(encoded).replace(/\$$/, "");
+      if (decoded) return `https://${decoded}`;
+    } catch (_) {}
+  }
+  return "";
+}
+
+async function getPublicJwtKeys(env, { forceRefresh = false } = {}) {
+  const rawPinned = (env?.CLERK_JWT_KEY || "").trim();
+  if (rawPinned) {
+    const normalized = rawPinned.replace(/\\n/g, "\n");
+    const keys = normalized
+      .split(/(?=-----BEGIN PUBLIC KEY-----)/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    return { pems: keys.length > 0 ? keys : [normalized], source: "pinned" };
+  }
+
+  const frontendApi = deriveClerkFrontendApi(env);
+  if (!frontendApi) return { pems: [], source: "none" };
+
+  const jwksUrl = `${frontendApi}/.well-known/jwks.json`;
+  const cached = jwksCache.get(jwksUrl);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < JWKS_CACHE_TTL_MS) {
+    return { pems: cached.pems, source: "jwks" };
+  }
+
+  const res = await fetch(jwksUrl, {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Clerk JWKS from ${jwksUrl} (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  const rsaKeys = Array.isArray(data?.keys)
+    ? data.keys.filter((k) => k && k.kty === "RSA" && k.n && k.e)
+    : [];
+  if (rsaKeys.length === 0) {
+    throw new Error(`No RSA public keys found in ${jwksUrl}`);
+  }
+
+  const pems = await Promise.all(rsaKeys.map((k) => jwkToSpkiPem(k)));
+  jwksCache.set(jwksUrl, { pems, fetchedAt: Date.now() });
+  return { pems, source: "jwks" };
+}
+
+/**
+ * Extract Clerk session JWT from Authorization Bearer header or `__session` cookie.
+ */
+export function extractSessionToken(request) {
+  const authHeader = request.headers.get("Authorization") || "";
+  if (authHeader.toLowerCase().startsWith("bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+
+  const cookieHeader = request.headers.get("Cookie") || "";
+  if (!cookieHeader) return "";
+
+  const pairs = cookieHeader.split(";");
+  let suffixedToken = "";
+  for (const pair of pairs) {
+    const eqIdx = pair.indexOf("=");
+    if (eqIdx === -1) continue;
+    const name = pair.slice(0, eqIdx).trim();
+    const rawVal = pair.slice(eqIdx + 1).trim();
+    if (!rawVal) continue;
+    let val = rawVal;
+    try {
+      val = decodeURIComponent(rawVal);
+    } catch (_) {}
+    if (name === "__session") return val;
+    if (!suffixedToken && name.startsWith("__session_")) suffixedToken = val;
+  }
+  return suffixedToken;
+}
+
+/**
  * Verify the caller's Clerk session token on admin hosts.
- * Returns normalized auth/RBAC state for policyEngine and route guards.
+ * Uses public keys only (`CLERK_JWT_KEY` or cached `${CLERK_FRONTEND_API}/.well-known/jwks.json`).
+ * `CLERK_SECRET_KEY` is optional and only used as a fallback if public keys are unavailable
+ * or if a session token is missing custom claims (`public_metadata` / `email`).
  */
 export async function verifyStaffUser(request, env, url) {
   const reqUrl = url || new URL(request.url);
@@ -134,42 +245,53 @@ export async function verifyStaffUser(request, env, url) {
     );
   }
 
-  if (!env?.CLERK_SECRET_KEY) {
+  const frontendApi = deriveClerkFrontendApi(env);
+  if (!env?.CLERK_JWT_KEY && !frontendApi && !env?.CLERK_SECRET_KEY) {
     return unauthenticatedResult(
-      "Clerk authentication is not configured on this server (missing CLERK_SECRET_KEY)."
+      "Clerk authentication is not configured on this server (missing CLERK_FRONTEND_API / CLERK_JWT_KEY)."
     );
+  }
+
+  const sessionToken = extractSessionToken(request);
+  if (!sessionToken) {
+    return unauthenticatedResult("Please sign in to continue.");
   }
 
   const authorizedParties = getAuthorizedParties(env);
   let claims = null;
 
-  const authHeader = request.headers.get("Authorization") || "";
-  const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
-    ? authHeader.slice(7).trim()
-    : "";
-
   try {
-    if (bearerToken) {
-      claims = await verifyToken(bearerToken, {
+    let keyResult = { pems: [], source: "none" };
+    try {
+      keyResult = await getPublicJwtKeys(env);
+    } catch (jwksErr) {
+      if (!env?.CLERK_SECRET_KEY) throw jwksErr;
+      console.warn("Public JWKS fetch failed; falling back to CLERK_SECRET_KEY:", jwksErr?.message || jwksErr);
+    }
+
+    if (keyResult.pems.length > 0) {
+      try {
+        claims = await verifyToken(sessionToken, {
+          jwtKey: keyResult.pems,
+          authorizedParties,
+        });
+      } catch (verifyErr) {
+        // Retry once with refreshed JWKS in case Clerk rotated signing keys
+        if (keyResult.source === "jwks") {
+          const refreshed = await getPublicJwtKeys(env, { forceRefresh: true });
+          claims = await verifyToken(sessionToken, {
+            jwtKey: refreshed.pems,
+            authorizedParties,
+          });
+        } else {
+          throw verifyErr;
+        }
+      }
+    } else if (env?.CLERK_SECRET_KEY) {
+      claims = await verifyToken(sessionToken, {
         secretKey: env.CLERK_SECRET_KEY,
         authorizedParties,
       });
-    } else {
-      const clerkClient = createClerkClient({
-        secretKey: env.CLERK_SECRET_KEY,
-        publishableKey: env.CLERK_PUBLISHABLE_KEY || undefined,
-      });
-      const requestState = await clerkClient.authenticateRequest(request, {
-        authorizedParties,
-      });
-      if (!requestState.isSignedIn) {
-        return unauthenticatedResult("Please sign in to continue.");
-      }
-      const auth = requestState.toAuth();
-      claims = auth?.sessionClaims || null;
-      if (claims && !claims.sub && auth?.userId) {
-        claims = { ...claims, sub: auth.userId };
-      }
     }
   } catch (err) {
     console.warn("Clerk token verification failed:", err?.message || err);
@@ -186,9 +308,8 @@ export async function verifyStaffUser(request, env, url) {
   let avatarUrl = String(claims.image_url || claims.picture || "").trim() || null;
   let permissions = extractPavePermissions(claims);
 
-  // Defensive fallback: if custom session claims haven't propagated yet or metadata was just changed
-  // and no email/permissions are present in claims, optionally look up user from Clerk Backend API once.
-  if (claims.public_metadata === undefined || !email) {
+  // Optional fallback lookup ONLY when CLERK_SECRET_KEY is configured and token lacks claims
+  if (env?.CLERK_SECRET_KEY && (claims.public_metadata === undefined || !email)) {
     try {
       const clerkClient = createClerkClient({
         secretKey: env.CLERK_SECRET_KEY,

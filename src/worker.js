@@ -9,7 +9,14 @@
  *       RBAC via Clerk public_metadata.permissions: ["pave:editor", "pave:curator"]
  */
 
+import { EmailMessage } from "cloudflare:email";
 import { PERMISSION_TIERS } from "./schema/caseFields.js";
+import {
+  getUserNotificationPrefs,
+  setUserNotificationPrefs,
+  notifyNewSubmission,
+  sendTestNotification,
+} from "./email/notifications.js";
 import { resolveActorRole } from "./schema/policyEngine.js";
 import {
   isAdminHost,
@@ -26,6 +33,7 @@ import {
   listAllOrganisations,
   createOrganisation,
   updateOrganisation,
+  getOrganisationUsage,
 } from "./db/organisations.js";
 import {
   searchLocations,
@@ -33,7 +41,12 @@ import {
   createLocation,
   geocodeLocationName,
   updateLocation,
+  getLocationUsage,
 } from "./db/locations.js";
+import {
+  listAllParticipants,
+  updateParticipant,
+} from "./db/participants.js";
 import {
   getCaseRawById,
   getCaseRawByEditKey,
@@ -61,6 +74,14 @@ import {
   getCorsHeaders,
   jsonResponse,
 } from "./utils/sanitize.js";
+
+function createCloudflareEmailSender(env) {
+  if (!env?.SEND_EMAIL) return null;
+  return async (from, to, rawMime) => {
+    const msg = new EmailMessage(from, to, rawMime);
+    await env.SEND_EMAIL.send(msg);
+  };
+}
 
 function staffAuthErrorStatus(staff) {
   if (staff.wrongHost) return 403;
@@ -185,9 +206,78 @@ export default {
             corsHeaders
           );
         }
+        if (!env.CLERK_SECRET_KEY) {
+          return jsonResponse(
+            { error: "CLERK_SECRET_KEY is not configured. Staff users are automatically synced to D1 when they sign in." },
+            501,
+            corsHeaders
+          );
+        }
         const stats = await syncClerkUsersToD1(env);
         const assignableUsers = await listAssignableUsers(env.DB);
         return jsonResponse({ success: true, ...stats, assignableUsers }, 200, corsHeaders);
+      }
+
+      // -------------------------------------------------------------------
+      // 2b. Staff Email Notification Preferences & Test Send
+      // -------------------------------------------------------------------
+      if (url.pathname === "/api/notifications/prefs" && (request.method === "GET" || request.method === "PATCH")) {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        await upsertUserInD1(env.DB, staff.user);
+
+        if (request.method === "GET") {
+          const prefs = await getUserNotificationPrefs(env.DB, staff.user.id, staff.user.email);
+          return jsonResponse(
+            {
+              ...prefs,
+              email: staff.user.email || "",
+              fromAddress: env.NOTIFICATION_FROM || "notifications@pavecasebook.org",
+              notificationsEnabled: String(env.NOTIFICATIONS_ENABLED || "").toLowerCase() === "true",
+            },
+            200,
+            { ...corsHeaders, "Cache-Control": "no-store" }
+          );
+        }
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        if (typeof body?.notifyNewSubmissions !== "boolean") {
+          return jsonResponse({ error: "notifyNewSubmissions boolean is required." }, 400, corsHeaders);
+        }
+        const updated = await setUserNotificationPrefs(env.DB, staff.user.id, {
+          notifyNewSubmissions: body.notifyNewSubmissions,
+        });
+        return jsonResponse(
+          { success: true, ...updated, email: staff.user.email || "" },
+          200,
+          corsHeaders
+        );
+      }
+
+      if (url.pathname === "/api/notifications/test" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        await upsertUserInD1(env.DB, staff.user);
+        const sendRawEmail = createCloudflareEmailSender(env);
+        const testRes = await sendTestNotification({
+          db: env.DB,
+          env,
+          sendRawEmail,
+          user: staff.user,
+        });
+        if (testRes.error) {
+          return jsonResponse({ error: testRes.error }, testRes.status || 502, corsHeaders);
+        }
+        return jsonResponse(testRes, 200, corsHeaders);
       }
 
       // -------------------------------------------------------------------
@@ -300,6 +390,51 @@ export default {
         const res = await createLocation(env.DB, body);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, location: res.location }, 201, corsHeaders);
+      }
+
+      if (url.pathname === "/api/admin/organisations/usage" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const res = await getOrganisationUsage(env.DB, url.searchParams.get("id"));
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/locations/usage" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const res = await getLocationUsage(env.DB, url.searchParams.get("id"));
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/participants" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const data = await listAllParticipants(env.DB);
+        return jsonResponse(data, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/participants/update" && (request.method === "POST" || request.method === "PATCH")) {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        const res = await updateParticipant(env.DB, body);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, participant: res.participant }, 200, corsHeaders);
       }
 
       // -------------------------------------------------------------------
@@ -638,6 +773,31 @@ export default {
             corsHeaders
           );
         }
+
+        // Fire opt-in new submission alerts asynchronously (never blocks submitters or fires on edits)
+        if (!isEditMode && result.success && result.caseId) {
+          const sendRawEmail = createCloudflareEmailSender(env);
+          if (sendRawEmail && ctx?.waitUntil) {
+            ctx.waitUntil(
+              notifyNewSubmission({
+                db: env.DB,
+                env,
+                sendRawEmail,
+                caseSummary: {
+                  caseId: result.caseId,
+                  projectTitle: payload.projectTitle || `Case #${result.caseId}`,
+                  submissionIntent: payload.submissionIntent || "full",
+                  workflowStatus: payload.submissionIntent === "nomination" ? "Nomination" : "Submission",
+                  submitterName: payload.submitterName || "",
+                  subjectMatter: payload.subjectMatter || "",
+                },
+              }).catch((err) =>
+                console.warn("New submission notification error:", err?.message || err)
+              )
+            );
+          }
+        }
+
         return jsonResponse(result, 200, corsHeaders);
       }
 

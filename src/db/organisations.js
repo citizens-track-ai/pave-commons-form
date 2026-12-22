@@ -393,3 +393,43 @@ export async function updateOrganisation(db, body) {
   const org = orgMap.get(orgId) || { id: orgId, name, website: website || "", type: types, logo: [], locations: [] };
   return { organisation: { ...org, updatedAt: now } };
 }
+
+export async function getOrganisationUsage(db, rawOrgId) {
+  const orgId = Number(rawOrgId);
+  if (!orgId || isNaN(orgId)) {
+    return { error: "Valid organisation ID is required.", status: 400 };
+  }
+
+  const res = await db
+    .prepare(
+      `SELECT c.id, c.project_title, c.workflow_status, c.curation_decision, co.role
+       FROM case_organisations co
+       JOIN cases c ON c.id = co.case_id
+       WHERE co.organisation_id = ?
+       ORDER BY c.updated_at DESC, c.id ASC`
+    )
+    .bind(orgId)
+    .all();
+
+  const byCase = new Map();
+  for (const row of res.results || []) {
+    const cid = Number(row.id);
+    if (!byCase.has(cid)) {
+      byCase.set(cid, {
+        id: cid,
+        projectTitle: row.project_title || `Case #${cid}`,
+        workflowStatus: row.workflow_status || "Nomination",
+        curationDecision: row.curation_decision || null,
+        roles: [],
+      });
+    }
+    if (row.role && !byCase.get(cid).roles.includes(row.role)) {
+      byCase.get(cid).roles.push(row.role);
+    }
+  }
+
+  return {
+    organisationId: orgId,
+    cases: Array.from(byCase.values()),
+  };
+}
