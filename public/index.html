@@ -809,19 +809,26 @@
                   placeholder="Internal research notes, source links, and editorial observations..."></textarea>
               </div>
 
-              <div class="form-group">
-                <label>Next Action</label>
-                <div class="checkbox-group multi-col">
-                  <label><input type="checkbox" name="nextAction" value="Invite to submit their own case"> Invite to submit their own case</label>
-                  <label><input type="checkbox" name="nextAction" value="Find contact details"> Find contact details</label>
-                  <label><input type="checkbox" name="nextAction" value="Complete case study research"> Complete case study research</label>
-                  <label><input type="checkbox" name="nextAction" value="Peer-review"> Peer-review</label>
-                  <label><input type="checkbox" name="nextAction" value="Triage assessment"> Triage assessment</label>
-                  <label><input type="checkbox" name="nextAction" value="Invited to submit"> Invited to submit</label>
-                  <label><input type="checkbox" name="nextAction" value="Await submission"> Await submission</label>
-                  <label><input type="checkbox" name="nextAction" value="PAIRS Case to Invite or Write Up"> PAIRS Case to Invite or Write Up</label>
-                  <label><input type="checkbox" name="nextAction" value="Completed: Ready to publish"> Completed: Ready to publish</label>
-                  <label><input type="checkbox" name="nextAction" value="Low priority: Come back to"> Low priority: Come back to</label>
+              <div class="form-group stage8-tasks-section" id="stage8TasksSection">
+                <div class="stage8-tasks-header">
+                  <label style="margin-bottom: 0;">Follow-up Tasks &amp; Review Dates</label>
+                  <span id="stage8TasksSummary" class="stage8-tasks-summary"></span>
+                </div>
+                <p id="stage8TasksUnsavedNote" class="field-hint">Save this case first to attach dated follow-up tasks.</p>
+                <div id="stage8TasksList" class="stage8-tasks-list"></div>
+                <div id="stage8TasksComposer" class="stage8-tasks-composer hidden">
+                  <div class="stage8-task-form-grid">
+                    <select id="stage8TaskTitle" aria-label="Task type">
+                      <option value="">Select task type...</option>
+                    </select>
+                    <input type="date" id="stage8TaskDueDate" aria-label="Task due date" />
+                    <select id="stage8TaskAssignee" aria-label="Task assignee">
+                      <option value="">Unassigned</option>
+                    </select>
+                    <button type="button" id="stage8TaskAddBtn" class="btn-secondary btn-sm">+ Add task</button>
+                  </div>
+                  <input type="text" id="stage8TaskNotes" class="stage8-task-notes-input" placeholder="Optional note or URL to check..." />
+                  <span id="stage8TaskStatus" class="stage8-task-status"></span>
                 </div>
               </div>
 

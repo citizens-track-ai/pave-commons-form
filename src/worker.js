@@ -51,6 +51,12 @@ import {
   deleteParticipant,
 } from "./db/participants.js";
 import {
+  listTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+} from "./db/tasks.js";
+import {
   getCaseRawById,
   getCaseRawByEditKey,
   hydrateCaseRelations,
@@ -504,6 +510,72 @@ export default {
         const res = await updateParticipant(env.DB, body);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, participant: res.participant }, 200, corsHeaders);
+      }
+
+      // Case review dates / timed follow-up tasks (Issue #5 — admin host + staff only)
+      if (url.pathname === "/api/admin/tasks" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        const caseId = url.searchParams.get("caseId");
+        const status = url.searchParams.get("status") || "all";
+        const res = await listTasks(env.DB, { caseId, status });
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/tasks" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await createTask(env.DB, body, staff.user);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, task: res.task }, 201, corsHeaders);
+      }
+
+      if (
+        (url.pathname === "/api/admin/tasks" && request.method === "PATCH") ||
+        (url.pathname === "/api/admin/tasks/update" && (request.method === "POST" || request.method === "PATCH"))
+      ) {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await updateTask(env.DB, body, staff.user);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, task: res.task }, 200, corsHeaders);
+      }
+
+      if (url.pathname === "/api/admin/tasks" && request.method === "DELETE") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let targetId = url.searchParams.get("id");
+        if (!targetId) {
+          const body = await request.json().catch(() => ({}));
+          targetId = body?.id;
+        }
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await deleteTask(env.DB, targetId, staff.user);
+        if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        return jsonResponse({ success: true, ...res }, 200, corsHeaders);
       }
 
       // -------------------------------------------------------------------

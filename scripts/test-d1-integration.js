@@ -41,6 +41,12 @@ import {
   setUserNotificationPrefs,
   notifyNewSubmission,
 } from "../src/email/notifications.js";
+import {
+  listTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+} from "../src/db/tasks.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -49,7 +55,7 @@ import {
 function createInMemoryD1() {
   const sqlite = new DatabaseSync(":memory:");
   const migrationsDir = path.resolve(process.cwd(), "migrations");
-  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql"]) {
+  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql", "0004_case_tasks.sql"]) {
     sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
   }
 
@@ -430,6 +436,114 @@ async function runRepositoryTests() {
   assert.equal(delLocOrg.relationships.organisations, 1);
 
   console.log("✓ deleteOrganisation, deleteParticipant & deleteLocation relationship guards passed.");
+
+  // --- Case review dates / timed follow-up tasks (Issue #5) ---
+  const shiftUtc = (days) => {
+    const d = new Date();
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const overdueDate = shiftUtc(-3);
+  const dueSoonDate = shiftUtc(3);
+
+  const editorActor = { id: "user_optin", displayName: "Opt-In Editor", email: "optin@example.org" };
+  const badTypeRes = await createTask(db, { caseId: 1, title: "Arbitrary free text task" }, editorActor);
+  assert.equal(badTypeRes.status, 400, "Free-text task title must be rejected");
+
+  const badDateRes = await createTask(db, { caseId: 1, title: "Check for evaluation report", dueDate: "2026-02-31" }, editorActor);
+  assert.equal(badDateRes.status, 400);
+
+  const missingCaseRes = await createTask(db, { caseId: 99999, title: "Check for evaluation report" }, editorActor);
+  assert.equal(missingCaseRes.status, 404);
+
+  const versionBeforeTasks = Number(db.raw.prepare("SELECT version FROM cases WHERE id = 1").get().version);
+
+  const tOverdue = await createTask(
+    db,
+    { caseId: 1, title: "Check for evaluation report", dueDate: overdueDate, assignedClerkUserId: "user_optin", notes: "Look on org website" },
+    editorActor
+  );
+  assert.ok(tOverdue.task?.id);
+  assert.equal(tOverdue.task.status, "open");
+  assert.equal(tOverdue.task.dueDate, overdueDate);
+
+  const tSoon = await createTask(
+    db,
+    { caseId: 1, title: "Complete desk research", dueDate: dueSoonDate },
+    editorActor
+  );
+  assert.ok(tSoon.task?.id);
+
+  const tUndated = await createTask(
+    db,
+    { caseId: 1, title: "Check project progress" },
+    editorActor
+  );
+  assert.ok(tUndated.task?.id);
+
+  const taskListRes = await listTasks(db, { caseId: 1 });
+  assert.equal(taskListRes.counts.total, 3);
+  assert.equal(taskListRes.counts.open, 3);
+  assert.equal(taskListRes.counts.overdue, 1);
+  assert.equal(taskListRes.counts.dueSoon, 1);
+  assert.equal(taskListRes.list[0].id, tOverdue.task.id, "Overdue task should sort first");
+  assert.ok(Array.isArray(taskListRes.taskTypes) && taskListRes.taskTypes.length === 11);
+
+  const boardWithTasks = await listKanbanCases(db, { scope: "all" });
+  const case1 = boardWithTasks.cases.find((c) => c.id === 1);
+  assert.equal(case1.openTasksCount, 3);
+  assert.equal(case1.overdueTasksCount, 1);
+  assert.equal(case1.nextTaskDueDate, overdueDate);
+
+  const doneRes = await updateTask(
+    db,
+    { id: tOverdue.task.id, status: "done", assignedClerkUserId: null },
+    editorActor
+  );
+  assert.equal(doneRes.task.status, "done");
+  assert.ok(doneRes.task.completedAt, "completedAt must be set when marked done");
+
+  const reopenedRes = await updateTask(db, { id: tOverdue.task.id, status: "open" }, editorActor);
+  assert.equal(reopenedRes.task.status, "open");
+  assert.equal(reopenedRes.task.completedAt, null, "completedAt must clear when reopened");
+
+  const delTaskOk = await deleteTask(db, tUndated.task.id, editorActor);
+  assert.equal(delTaskOk.deleted, true);
+  const delTaskMissing = await deleteTask(db, tUndated.task.id, editorActor);
+  assert.equal(delTaskMissing.status, 404);
+
+  // Verify revision history logged task events WITHOUT bumping cases.version
+  const versionAfterTasks = Number(db.raw.prepare("SELECT version FROM cases WHERE id = 1").get().version);
+  assert.equal(versionAfterTasks, versionBeforeTasks, "Task operations must not bump cases.version");
+  const taskRevs = db.raw
+    .prepare("SELECT action, changes_json FROM case_revisions WHERE case_id = 1 AND action LIKE 'TASK_%' ORDER BY id ASC")
+    .all();
+  assert.ok(taskRevs.some((r) => r.action === "TASK_CREATED"));
+  assert.ok(taskRevs.some((r) => r.action === "TASK_UPDATED"));
+  assert.ok(taskRevs.some((r) => r.action === "TASK_DELETED"));
+
+  // Verify 0005_migrate_next_actions.sql backfill rules
+  db.raw.exec(`
+    INSERT INTO cases (id, edit_key, version, project_title, workflow_status, next_action)
+    VALUES
+      (901, 'legkey9011111111', 1, 'Active Case', 'Draft', '["Find contact details","Peer-review","Completed: Ready to publish","Low priority: Come back to","PAIRS Case to Invite or Write Up"]'),
+      (902, 'legkey9022222222', 1, 'Rejected Case', 'Rejected', '["Peer-review","Low priority: Come back to"]'),
+      (903, 'legkey9033333333', 1, 'Duplicate Case', 'Duplicate', '["Peer-review"]');
+  `);
+  const mig0005 = fs.readFileSync(path.resolve(process.cwd(), "migrations/0005_migrate_next_actions.sql"), "utf8");
+  db.raw.exec(mig0005);
+  const migratedForCase901 = db.raw
+    .prepare("SELECT title, notes, status FROM case_tasks WHERE case_id = 901 ORDER BY title ASC")
+    .all();
+  assert.deepEqual(
+    migratedForCase901.map((r) => r.title),
+    ["Completed: Ready to publish", "Low priority: Come back to", "Peer review"]
+  );
+  assert.ok(migratedForCase901.every((r) => r.notes === "Imported from old follow-up system" && r.status === "open"));
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS cnt FROM case_tasks WHERE case_id IN (902, 903)").get().cnt, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS cnt FROM cases WHERE next_action != '[]'").get().cnt, 0);
+  console.log("✓ case_tasks controlled types, revision logging, counts & 0005 legacy migration passed.");
 }
 
 const DB_NAME = "pave-casebook-db";

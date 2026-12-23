@@ -30,17 +30,18 @@ const CURATION_OPTIONS = [
   "Do not include",
 ];
 
-const NEXT_ACTION_OPTIONS = [
-  "Invite to submit their own case",
+const TASK_TYPES = [
   "Find contact details",
-  "Complete case study research",
-  "Peer-review",
   "Triage assessment",
+  "Invite to submit their own case",
   "Invited to submit",
   "Await submission",
-  "PAIRS Case to Invite or Write Up",
+  "Complete desk research",
+  "Check for evaluation report",
+  "Peer review",
   "Completed: Ready to publish",
   "Low priority: Come back to",
+  "Check project progress",
 ];
 
 const ORG_TYPE_OPTIONS = [
@@ -75,7 +76,7 @@ const PARTICIPANT_LEARNING_OPTIONS = [
   "Materials from the learning phase have been published",
 ];
 
-const VALID_TABS = ["kanban", "cases", "organisations", "locations", "participants"];
+const VALID_TABS = ["kanban", "cases", "tasks", "organisations", "locations", "participants"];
 const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const state = {
@@ -102,7 +103,7 @@ const state = {
   casesStatusFilter: "all",
   casesAssigneeFilter: "all",
   casesCurationFilter: "all",
-  casesNextActionFilter: "all",
+  casesTasksFilter: "all",
   casesContextFilter: null,
 
   // Organisations
@@ -122,6 +123,18 @@ const state = {
   locsCountryFilter: "all",
   locsQualityFilter: "all",
 
+  // Tasks / Review Dates (Issue #5)
+  tasks: [],
+  taskCounts: { total: 0, open: 0, overdue: 0, dueSoon: 0, done: 0, cancelled: 0 },
+  tasksLoaded: false,
+  tasksLoading: false,
+  tasksSearch: "",
+  tasksStatusFilter: "open",
+  tasksAssigneeFilter: "all",
+  tasksSort: "due-asc",
+  tasksToday: new Date().toISOString().slice(0, 10),
+  caseModalTasks: [],
+
   // Participants
   participants: [],
   partsLoaded: false,
@@ -137,6 +150,7 @@ let caseModalState = { id: null, version: null, snapshot: null, requestToken: 0,
 let orgModalState = { id: null, snapshot: null, usageToken: 0, usageCaseIds: [] };
 let locModalState = { id: null, snapshot: null, usageToken: 0 };
 let partModalState = { id: null, snapshot: null };
+let taskModalState = { id: null, snapshot: null };
 let alertsModalState = { snapshot: null };
 let dialogControllers = {};
 let newOrgLocPicker = null;
@@ -1055,7 +1069,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   initOrgsTableEvents();
   initLocsTableEvents();
   initParticipantsTableEvents();
+  initTasksPanelEvents();
   initCaseEditModal();
+  initTaskEditModal();
   initOrgEditModal();
   initLocEditModal();
   initParticipantEditModal();
@@ -1199,6 +1215,9 @@ async function logoutKanban() {
   state.locsLoaded = false;
   state.participants = [];
   state.partsLoaded = false;
+  state.tasks = [];
+  state.taskCounts = { total: 0, open: 0, overdue: 0, dueSoon: 0, done: 0, cancelled: 0 };
+  state.tasksLoaded = false;
   state.casesContextFilter = null;
   state.orgsContextFilter = null;
   state.partsContextFilter = null;
@@ -1281,6 +1300,8 @@ function activateTab(tabName, { updateHash = true } = {}) {
     loadLocationsData();
   } else if (target === "participants" && !state.partsLoaded && !state.partsLoading) {
     loadParticipantsData();
+  } else if (target === "tasks" && !state.tasksLoaded && !state.tasksLoading) {
+    loadTasksData();
   } else if (target === "cases") {
     renderCasesTable();
   }
@@ -1292,6 +1313,7 @@ function updateTabCountBadges() {
   const cOrgs = document.getElementById("tabCountOrgs");
   const cLocs = document.getElementById("tabCountLocs");
   const cParts = document.getElementById("tabCountParts");
+  const cTasks = document.getElementById("tabCountTasks");
 
   const caseCount = state.cases.length;
   if (cKanban) cKanban.textContent = String(caseCount);
@@ -1299,6 +1321,12 @@ function updateTabCountBadges() {
   if (cOrgs) cOrgs.textContent = state.orgsLoaded ? String(state.organisations.length) : "–";
   if (cLocs) cLocs.textContent = state.locsLoaded ? String(state.locations.length) : "–";
   if (cParts) cParts.textContent = state.partsLoaded ? String(state.participants.length) : "–";
+  if (cTasks) {
+    const overdue = Number(state.taskCounts?.overdue || 0);
+    const open = Number(state.taskCounts?.open || 0);
+    cTasks.textContent = state.tasksLoaded ? (overdue > 0 ? `${open} (${overdue}!)` : String(open)) : "–";
+    cTasks.classList.toggle("is-overdue", overdue > 0);
+  }
 }
 
 // ============================================================================
@@ -1452,11 +1480,13 @@ async function fetchAndRenderKanbanData() {
 
     showWorkspace();
     populateAssigneeFilterOptions();
-    populateNextActionFilterOptions();
+    populateTaskTypeSelects();
+    populateTaskCaseAndAssigneeSelects();
     applyColumnCollapseStates();
     updateTabCountBadges();
     renderKanbanBoard();
     renderCasesTable();
+    loadTasksData({ silent: true });
   } catch (err) {
     console.error("Error fetching admin cases:", err);
     showToast(err.message || "Failed to load cases.", "error");
@@ -1586,6 +1616,7 @@ function populateAssigneeFilterOptions() {
   const configs = [
     { groupId: "kanbanAssigneeOptGroup", selectId: "kanbanAssigneeFilter", value: state.assigneeFilter },
     { groupId: "casesAssigneeOptGroup", selectId: "casesAssigneeFilter", value: state.casesAssigneeFilter },
+    { groupId: "tasksAssigneeOptGroup", selectId: "tasksAssigneeFilter", value: state.tasksAssigneeFilter },
   ];
 
   configs.forEach(({ groupId, selectId, value }) => {
@@ -1603,28 +1634,20 @@ function populateAssigneeFilterOptions() {
   });
 }
 
-function populateNextActionFilterOptions() {
-  const select = document.getElementById("casesNextActionFilter");
-  if (!select) return;
-
-  const actionsSet = new Set();
-  state.cases.forEach((c) => {
-    if (Array.isArray(c.nextAction)) {
-      c.nextAction.forEach((a) => {
-        if (a && String(a).trim()) actionsSet.add(String(a).trim());
-      });
-    }
+function populateTaskTypeSelects() {
+  ["newTaskTitle", "editCaseTaskTitle", "editTaskTitle"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = `<option value="">Select task type...</option>`;
+    TASK_TYPES.forEach((label) => {
+      const opt = document.createElement("option");
+      opt.value = label;
+      opt.textContent = label;
+      el.appendChild(opt);
+    });
+    if (prev && TASK_TYPES.includes(prev)) el.value = prev;
   });
-
-  const sortedActions = Array.from(actionsSet).sort((a, b) => textCollator.compare(a, b));
-  select.innerHTML = `<option value="all">All Actions</option><option value="none">None</option>`;
-  sortedActions.forEach((action) => {
-    const opt = document.createElement("option");
-    opt.value = action;
-    opt.textContent = action;
-    select.appendChild(opt);
-  });
-  select.value = state.casesNextActionFilter;
 }
 
 // ============================================================================
@@ -1728,6 +1751,15 @@ function buildCardHtml(caseItem) {
     ? `<span class="${getCurationBadgeClass(caseItem.curationDecision)}" title="Curation decision">${escapeHtml(caseItem.curationDecision)}</span>`
     : "";
 
+  const openTaskCnt = Number(caseItem.openTasksCount || 0);
+  const overdueTaskCnt = Number(caseItem.overdueTasksCount || 0);
+  const taskBadgeHtml =
+    overdueTaskCnt > 0
+      ? `<span class="card-task-badge is-overdue" title="Next due: ${escapeHtml(caseItem.nextTaskDueDate || "—")}">⏰ ${overdueTaskCnt} overdue</span>`
+      : openTaskCnt > 0
+      ? `<span class="card-task-badge" title="Next due: ${escapeHtml(caseItem.nextTaskDueDate || "—")}">📋 ${openTaskCnt} task${openTaskCnt === 1 ? "" : "s"}</span>`
+      : "";
+
   let assigneeHtml = "";
   if (Array.isArray(caseItem.assignedTo) && caseItem.assignedTo.length > 0) {
     const userNames = caseItem.assignedTo.map((u) => u.displayName || u.email).join(", ");
@@ -1767,6 +1799,7 @@ function buildCardHtml(caseItem) {
         <div class="card-badges-group">
           <span class="card-status-badge ${statusClass}">${escapeHtml(caseItem.workflowStatus)}</span>
           ${curationHtml}
+          ${taskBadgeHtml}
         </div>
       </div>
 
@@ -1964,13 +1997,12 @@ function getFilteredCasesForTable() {
     }
     if (!matchesAssigneeFilter(c, state.casesAssigneeFilter)) return false;
     if (!matchesCurationFilter(c, state.casesCurationFilter)) return false;
-    if (state.casesNextActionFilter !== "all") {
-      const actions = Array.isArray(c.nextAction) ? c.nextAction : [];
-      if (state.casesNextActionFilter === "none") {
-        if (actions.length > 0) return false;
-      } else if (!actions.includes(state.casesNextActionFilter)) {
-        return false;
-      }
+    if (state.casesTasksFilter !== "all") {
+      const openCnt = Number(c.openTasksCount || 0);
+      const overdueCnt = Number(c.overdueTasksCount || 0);
+      if (state.casesTasksFilter === "has-open" && openCnt === 0) return false;
+      if (state.casesTasksFilter === "has-overdue" && overdueCnt === 0) return false;
+      if (state.casesTasksFilter === "none" && openCnt > 0) return false;
     }
     return true;
   });
@@ -1996,7 +2028,7 @@ function renderCasesTable() {
     state.casesStatusFilter !== "all" ||
     state.casesAssigneeFilter !== "all" ||
     state.casesCurationFilter !== "all" ||
-    state.casesNextActionFilter !== "all";
+    state.casesTasksFilter !== "all";
 
   if (statsBadge) {
     if (state.isLoading && total === 0) statsBadge.textContent = "Loading cases...";
@@ -2027,12 +2059,13 @@ function renderCasesTable() {
 
       const leadOrgs = Array.isArray(c.leadOrganisations) ? c.leadOrganisations : [];
       const leadOrgsText = leadOrgs.join(", ");
-      const nextActions = Array.isArray(c.nextAction) ? c.nextAction : [];
-      const nextActionsHtml =
-        nextActions.length > 0
-          ? `<div class="table-tag-list">${nextActions
-              .map((a) => `<span class="table-mini-tag">${escapeHtml(a)}</span>`)
-              .join("")}</div>`
+      const openTaskCnt = Number(c.openTasksCount || 0);
+      const overdueTaskCnt = Number(c.overdueTasksCount || 0);
+      const tasksCellHtml =
+        overdueTaskCnt > 0
+          ? `<span class="card-task-badge is-overdue" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">⏰ ${overdueTaskCnt} overdue (${openTaskCnt} open)</span>`
+          : openTaskCnt > 0
+          ? `<span class="card-task-badge" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">📋 ${openTaskCnt} open${c.nextTaskDueDate ? ` · ${escapeHtml(c.nextTaskDueDate)}` : ""}</span>`
           : `<span class="muted-dash">&ndash;</span>`;
 
       const pCount = Number(c.participantsCount || 0);
@@ -2083,8 +2116,8 @@ function renderCasesTable() {
                 : `<span class="muted-dash">&ndash;</span>`
             }
           </td>
-          <td class="col-next-action" data-value="${escapeHtml(nextActions.join(", "))}">
-            ${nextActionsHtml}
+          <td class="col-next-action" data-value="${openTaskCnt}">
+            ${tasksCellHtml}
           </td>
           <td class="col-counts" data-value="${totalContent}">
             <span class="table-counts-badge" title="${pCount} participants, ${rCount} resources, ${mCount} messages">${pCount}P · ${rCount}R · ${mCount}M</span>
@@ -2111,7 +2144,7 @@ function initCasesTableEvents() {
   const statusSelect = document.getElementById("casesStatusFilter");
   const assigneeSelect = document.getElementById("casesAssigneeFilter");
   const curationSelect = document.getElementById("casesCurationFilter");
-  const nextActionSelect = document.getElementById("casesNextActionFilter");
+  const tasksFilterSelect = document.getElementById("casesTasksFilter");
   const resetBtn = document.getElementById("casesResetFiltersBtn");
   const tbody = document.getElementById("casesTableBody");
 
@@ -2139,8 +2172,8 @@ function initCasesTableEvents() {
     state.casesCurationFilter = e.target.value;
     renderCasesTable();
   });
-  nextActionSelect?.addEventListener("change", (e) => {
-    state.casesNextActionFilter = e.target.value;
+  tasksFilterSelect?.addEventListener("change", (e) => {
+    state.casesTasksFilter = e.target.value;
     renderCasesTable();
   });
   resetBtn?.addEventListener("click", () => {
@@ -2148,14 +2181,14 @@ function initCasesTableEvents() {
     state.casesStatusFilter = "all";
     state.casesAssigneeFilter = "all";
     state.casesCurationFilter = "all";
-    state.casesNextActionFilter = "all";
+    state.casesTasksFilter = "all";
     state.casesContextFilter = null;
     if (searchInput) searchInput.value = "";
     clearBtn?.classList.add("hidden");
     if (statusSelect) statusSelect.value = "all";
     if (assigneeSelect) assigneeSelect.value = "all";
     if (curationSelect) curationSelect.value = "all";
-    if (nextActionSelect) nextActionSelect.value = "all";
+    if (tasksFilterSelect) tasksFilterSelect.value = "all";
     renderCasesTable();
   });
 
@@ -2755,11 +2788,6 @@ function readCaseModalValues() {
   )
     .map((el) => el.value)
     .sort();
-  const checkedActions = Array.from(
-    document.querySelectorAll('#editCaseNextActions input[type="checkbox"]:checked')
-  )
-    .map((el) => el.value)
-    .sort();
   return {
     projectTitle: document.getElementById("editCaseTitle")?.value.trim() || "",
     projectUrl: document.getElementById("editCaseUrl")?.value.trim() || "",
@@ -2772,7 +2800,6 @@ function readCaseModalValues() {
     outreachEmail: document.getElementById("editCaseOutreachEmail")?.value.trim() || "",
     researchJournalNotes: document.getElementById("editCaseJournal")?.value || "",
     assignedTo: checkedAssignees,
-    nextAction: checkedActions,
   };
 }
 
@@ -2839,16 +2866,6 @@ function populateCaseModalControls(caseData) {
           .join("")
       : `<span class="dialog-meta-note">No assignable users loaded.</span>`;
 
-  // Next Action pills
-  const activeActions = new Set(Array.isArray(caseData.nextAction) ? caseData.nextAction : []);
-  const allActions = [...new Set([...NEXT_ACTION_OPTIONS, ...activeActions])];
-  document.getElementById("editCaseNextActions").innerHTML = allActions
-    .map((a) => {
-      const checked = activeActions.has(a) ? "checked" : "";
-      return `<label class="org-type-pill"><input type="checkbox" value="${escapeHtml(a)}" ${checked}><span>${escapeHtml(a)}</span></label>`;
-    })
-    .join("");
-
   // Submitter Edit Link
   const editLinkRow = document.getElementById("editCaseEditLinkRow");
   const editLinkInput = document.getElementById("editCaseSubmitterLink");
@@ -2881,6 +2898,7 @@ async function openCaseEditModal(caseId) {
   document.getElementById("caseEditSaveBtn").disabled = true;
 
   populateCaseModalControls(summary);
+  loadCaseModalTasks(summary.id, token);
   dialogControllers.case?.open();
 
   try {
@@ -2931,7 +2949,81 @@ function initCaseEditModal() {
       caseModalState.isHydrating = false;
       errEl?.classList.add("hidden");
       document.getElementById("caseEditLoading")?.classList.add("hidden");
+      state.caseModalTasks = [];
+      const errTask = document.getElementById("editCaseTaskError");
+      errTask?.classList.add("hidden");
     },
+  });
+
+  document.getElementById("editCaseTaskAddBtn")?.addEventListener("click", async () => {
+    const cid = caseModalState.id;
+    const titleEl = document.getElementById("editCaseTaskTitle");
+    const dueEl = document.getElementById("editCaseTaskDueDate");
+    const assigneeEl = document.getElementById("editCaseTaskAssignee");
+    const notesEl = document.getElementById("editCaseTaskNotes");
+    const errTask = document.getElementById("editCaseTaskError");
+    if (!cid || !titleEl) return;
+
+    const title = titleEl.value.trim();
+    errTask?.classList.add("hidden");
+    if (!title) {
+      if (errTask) {
+        errTask.textContent = "Select a task type first.";
+        errTask.classList.remove("hidden");
+      }
+      titleEl.focus();
+      return;
+    }
+
+    const addBtn = document.getElementById("editCaseTaskAddBtn");
+    if (addBtn) addBtn.disabled = true;
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/tasks", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          caseId: cid,
+          title,
+          dueDate: dueEl?.value || null,
+          assignedClerkUserId: assigneeEl?.value || null,
+          notes: notesEl?.value.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      titleEl.value = "";
+      if (dueEl) dueEl.value = "";
+      if (assigneeEl) assigneeEl.value = "";
+      if (notesEl) notesEl.value = "";
+      await Promise.all([loadCaseModalTasks(cid, caseModalState.requestToken), loadTasksData({ silent: true })]);
+      showToast("Added follow-up task.", "success");
+    } catch (err) {
+      if (errTask) {
+        errTask.textContent = err.message;
+        errTask.classList.remove("hidden");
+      }
+    } finally {
+      if (addBtn) addBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("editCaseTasksList")?.addEventListener("click", async (e) => {
+    const cid = caseModalState.id;
+    const toggleBtn = e.target.closest(".js-case-task-toggle");
+    if (toggleBtn && cid) {
+      const tid = Number(toggleBtn.getAttribute("data-task-id"));
+      const nextStatus = toggleBtn.getAttribute("data-next-status");
+      await toggleTaskStatus(tid, nextStatus, { caseId: cid, token: caseModalState.requestToken });
+      return;
+    }
+    const editBtn = e.target.closest(".js-case-task-open-edit");
+    if (editBtn) {
+      const tid = Number(editBtn.getAttribute("data-task-id"));
+      if (!state.tasksLoaded) await loadTasksData({ silent: true });
+      openTaskEditModal(tid);
+    }
   });
 
   form?.addEventListener("input", () => dialogControllers.case?.syncDirtyState());
@@ -3014,10 +3106,6 @@ function initCaseEditModal() {
       payload.curationDecision = curr.curationDecision || null;
       changedCount++;
     }
-    if (JSON.stringify(curr.nextAction) !== JSON.stringify(snap.nextAction)) {
-      payload.nextAction = curr.nextAction;
-      changedCount++;
-    }
     if (JSON.stringify(curr.assignedTo) !== JSON.stringify(snap.assignedTo)) {
       payload.assignedTo = curr.assignedTo;
       changedCount++;
@@ -3059,7 +3147,6 @@ function initCaseEditModal() {
         target.workflowStatus = curr.workflowStatus || target.workflowStatus;
         if (state.isCurator) target.curationDecision = curr.curationDecision || null;
         target.outreachEmail = curr.outreachEmail || null;
-        target.nextAction = curr.nextAction;
         const users = getSortedAssignableUsers();
         target.assignedTo = curr.assignedTo
           .map((id) => users.find((u) => u.id === id))
@@ -3069,7 +3156,6 @@ function initCaseEditModal() {
         target.updatedByName = state.currentUser?.displayName || state.currentUser?.email || target.updatedByName;
       }
 
-      populateNextActionFilterOptions();
       renderKanbanBoard();
       renderCasesTable();
       const savedId = caseModalState.id;
@@ -4491,6 +4577,838 @@ function initParticipantEditModal() {
       partModalState.snapshot = readParticipantModalValues();
       dialogControllers.part?.forceClose("saved");
       showToast(`Saved participant group "${curr.groupDescription}".`, "success");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save Changes";
+    }
+  });
+}
+
+// ============================================================================
+// PANEL 2B: Case Review Dates / Timed Follow-up Tasks (Issue #5)
+// ============================================================================
+
+function getTodayUtcStr() {
+  return state.tasksToday || new Date().toISOString().slice(0, 10);
+}
+
+function getWeekAheadUtcStr() {
+  const d = new Date(`${getTodayUtcStr()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 7);
+  return d.toISOString().slice(0, 10);
+}
+
+function renderTaskPresetChips(container, targetInputId) {
+  if (!container) return;
+  container.innerHTML = TASK_PRESETS.map(
+    (label) => `<button type="button" class="task-preset-chip" data-preset="${escapeHtml(label)}">${escapeHtml(label)}</button>`
+  ).join("");
+  container.addEventListener("click", (e) => {
+    const chip = e.target.closest(".task-preset-chip");
+    if (!chip) return;
+    const input = document.getElementById(targetInputId);
+    if (input) {
+      input.value = chip.getAttribute("data-preset") || "";
+      input.focus();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+}
+
+function populateTaskCaseAndAssigneeSelects() {
+  const caseSelect = document.getElementById("newTaskCaseSelect");
+  if (caseSelect) {
+    const prev = caseSelect.value;
+    const sorted = [...state.cases].sort((a, b) => Number(b.id) - Number(a.id));
+    caseSelect.innerHTML = `<option value="">Select a case...</option>`;
+    sorted.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = String(c.id);
+      opt.textContent = `#${c.id} — ${c.projectTitle || "Untitled Case"}`;
+      caseSelect.appendChild(opt);
+    });
+    if (prev) caseSelect.value = prev;
+  }
+
+  const users = getSortedAssignableUsers();
+  ["newTaskAssignee", "editTaskAssignee", "editCaseTaskAssignee"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = `<option value="">Unassigned</option>`;
+    users.forEach((u) => {
+      if (!u.id) return;
+      const opt = document.createElement("option");
+      opt.value = u.id;
+      opt.textContent = u.displayName || u.email || u.id;
+      el.appendChild(opt);
+    });
+    if (prev) el.value = prev;
+  });
+}
+
+function syncCaseTaskCountsFromState() {
+  const today = getTodayUtcStr();
+  const byCase = new Map();
+  for (const t of state.tasks) {
+    if (t.status !== "open") continue;
+    const cid = Number(t.caseId);
+    const cur = byCase.get(cid) || { open: 0, overdue: 0, nextDue: null };
+    cur.open++;
+    if (t.dueDate && t.dueDate < today) cur.overdue++;
+    if (t.dueDate && (!cur.nextDue || t.dueDate < cur.nextDue)) cur.nextDue = t.dueDate;
+    byCase.set(cid, cur);
+  }
+  state.cases.forEach((c) => {
+    const agg = byCase.get(Number(c.id));
+    c.openTasksCount = agg ? agg.open : 0;
+    c.overdueTasksCount = agg ? agg.overdue : 0;
+    c.nextTaskDueDate = agg ? agg.nextDue : null;
+  });
+  renderKanbanBoard();
+  renderCasesTable();
+}
+
+async function loadTasksData({ silent = false } = {}) {
+  if (state.tasksLoading) return;
+  state.tasksLoading = true;
+  const statsBadge = document.getElementById("tasksStatsBadge");
+  const container = document.getElementById("tasksGroupedList");
+  if (!silent && statsBadge) statsBadge.textContent = "Loading tasks...";
+  if (!silent && container && !state.tasksLoaded) {
+    container.innerHTML = `<p class="table-empty-cell">Loading follow-up tasks...</p>`;
+  }
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch("/api/admin/tasks", { headers });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.tasks = Array.isArray(data.list) ? data.list : [];
+    state.taskCounts = data.counts || { total: 0, open: 0, overdue: 0, dueSoon: 0, done: 0, cancelled: 0 };
+    if (data.today) state.tasksToday = data.today;
+    state.tasksLoaded = true;
+    updateTabCountBadges();
+    syncCaseTaskCountsFromState();
+    renderTasksPanel();
+  } catch (err) {
+    if (!silent) {
+      console.error("Failed to load tasks:", err);
+      showToast(`Failed to load tasks: ${err.message}`, "error");
+      if (statsBadge) statsBadge.textContent = "Error loading";
+      if (container) {
+        container.innerHTML = `<p class="table-empty-cell">Failed to load tasks: ${escapeHtml(err.message)}</p>`;
+      }
+    }
+  } finally {
+    state.tasksLoading = false;
+  }
+}
+
+function getFilteredTasks() {
+  const query = (state.tasksSearch || "").trim().toLowerCase();
+  const today = getTodayUtcStr();
+  const weekEnd = getWeekAheadUtcStr();
+  const myId = state.currentUser?.id || "";
+
+  return state.tasks.filter((t) => {
+    if (state.tasksStatusFilter === "open" && t.status !== "open") return false;
+    if (state.tasksStatusFilter === "overdue" && !(t.status === "open" && t.dueDate && t.dueDate < today)) return false;
+    if (state.tasksStatusFilter === "due-soon" && !(t.status === "open" && t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd)) return false;
+    if (state.tasksStatusFilter === "done" && t.status !== "done") return false;
+    if (state.tasksStatusFilter === "cancelled" && t.status !== "cancelled") return false;
+
+    if (state.tasksAssigneeFilter === "me") {
+      if (!myId || t.assignedClerkUserId !== myId) return false;
+    } else if (state.tasksAssigneeFilter === "unassigned") {
+      if (t.assignedClerkUserId) return false;
+    } else if (state.tasksAssigneeFilter !== "all") {
+      if (t.assignedClerkUserId !== state.tasksAssigneeFilter && t.assignedUserEmail !== state.tasksAssigneeFilter) {
+        return false;
+      }
+    }
+
+    if (query) {
+      const hit =
+        (t.title || "").toLowerCase().includes(query) ||
+        (t.notes || "").toLowerCase().includes(query) ||
+        (t.caseTitle || "").toLowerCase().includes(query) ||
+        String(t.caseId).includes(query) ||
+        (t.assignedUserName || "").toLowerCase().includes(query);
+      if (!hit) return false;
+    }
+    return true;
+  });
+}
+
+function getTaskUrgency(task) {
+  if (!task || task.status !== "open") {
+    return {
+      key: "closed",
+      cssClass: "",
+      label: task?.dueDate || "No date",
+      daysDiff: null,
+    };
+  }
+  if (!task.dueDate) {
+    return {
+      key: "undated",
+      cssClass: "is-undated",
+      label: "No date",
+      daysDiff: null,
+    };
+  }
+  const today = getTodayUtcStr();
+  const dueMs = Date.parse(`${task.dueDate}T00:00:00Z`);
+  const todayMs = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(dueMs) || !Number.isFinite(todayMs)) {
+    return {
+      key: "undated",
+      cssClass: "is-undated",
+      label: task.dueDate,
+      daysDiff: null,
+    };
+  }
+  const daysDiff = Math.round((dueMs - todayMs) / 86400000);
+  if (daysDiff < 0) {
+    return {
+      key: "overdue",
+      cssClass: "is-overdue",
+      label: `Overdue ${Math.abs(daysDiff)}d · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  if (daysDiff === 0) {
+    return {
+      key: "near",
+      cssClass: "is-due-soon",
+      label: `Due today · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  if (daysDiff <= 7) {
+    return {
+      key: "near",
+      cssClass: "is-due-soon",
+      label: `In ${daysDiff}d · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  if (daysDiff <= 30) {
+    return {
+      key: "upcoming",
+      cssClass: "is-upcoming",
+      label: `In ${daysDiff}d · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  return {
+    key: "far",
+    cssClass: "is-far-future",
+    label: `Far future (${daysDiff}d) · ${task.dueDate}`,
+    daysDiff,
+  };
+}
+
+function formatDuePillHtml(task) {
+  const urgency = getTaskUrgency(task);
+  const cls = urgency.cssClass ? ` ${urgency.cssClass}` : "";
+  return `<span class="task-due-pill${cls}">${escapeHtml(urgency.label)}</span>`;
+}
+
+function sortTasksList(list, sortBy = "due-asc") {
+  const arr = [...list];
+  const compareDueAsc = (a, b) => {
+    const aHas = Boolean(a.dueDate);
+    const bHas = Boolean(b.dueDate);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (aHas && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    return (Number(a.caseId) - Number(b.caseId)) || (Number(a.id) - Number(b.id));
+  };
+  const compareDueDesc = (a, b) => {
+    const aHas = Boolean(a.dueDate);
+    const bHas = Boolean(b.dueDate);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (aHas && a.dueDate !== b.dueDate) return b.dueDate.localeCompare(a.dueDate);
+    return (Number(a.caseId) - Number(b.caseId)) || (Number(a.id) - Number(b.id));
+  };
+
+  arr.sort((a, b) => {
+    if (sortBy === "due-desc") return compareDueDesc(a, b);
+    if (sortBy === "updated-desc") {
+      const aTime = String(a.updatedAt || a.createdAt || "");
+      const bTime = String(b.updatedAt || b.createdAt || "");
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      return Number(b.id) - Number(a.id);
+    }
+    if (sortBy === "case-asc") {
+      const diff = Number(a.caseId) - Number(b.caseId);
+      if (diff !== 0) return diff;
+      return compareDueAsc(a, b);
+    }
+    return compareDueAsc(a, b);
+  });
+  return arr;
+}
+
+function countClosedTasksMatchingFilters() {
+  const query = (state.tasksSearch || "").trim().toLowerCase();
+  const myId = state.currentUser?.id || "";
+
+  return state.tasks.filter((t) => {
+    if (t.status === "open") return false;
+    if (state.tasksAssigneeFilter === "me") {
+      if (!myId || t.assignedClerkUserId !== myId) return false;
+    } else if (state.tasksAssigneeFilter === "unassigned") {
+      if (t.assignedClerkUserId) return false;
+    } else if (state.tasksAssigneeFilter !== "all") {
+      if (t.assignedClerkUserId !== state.tasksAssigneeFilter && t.assignedUserEmail !== state.tasksAssigneeFilter) {
+        return false;
+      }
+    }
+    if (query) {
+      const hit =
+        (t.title || "").toLowerCase().includes(query) ||
+        (t.notes || "").toLowerCase().includes(query) ||
+        (t.caseTitle || "").toLowerCase().includes(query) ||
+        String(t.caseId).includes(query) ||
+        (t.assignedUserName || "").toLowerCase().includes(query);
+      if (!hit) return false;
+    }
+    return true;
+  }).length;
+}
+
+function buildTaskRowHtml(t) {
+  const isDone = t.status === "done";
+  const nextStatus = isDone ? "open" : "done";
+  const urgency = getTaskUrgency(t);
+  const users = getSortedAssignableUsers();
+  const assigneeOptions = [
+    `<option value="">Unassigned</option>`,
+    ...users
+      .filter((u) => u.id)
+      .map(
+        (u) =>
+          `<option value="${escapeHtml(u.id)}" ${t.assignedClerkUserId === u.id ? "selected" : ""}>${escapeHtml(u.displayName || u.email || u.id)}</option>`
+      ),
+  ].join("");
+  const rowClasses = ["task-row-item"];
+  if (isDone) rowClasses.push("is-done");
+  if (urgency.cssClass) rowClasses.push(urgency.cssClass);
+  return `
+    <div class="${rowClasses.join(" ")}" data-task-id="${t.id}">
+      <div class="task-row-left">
+        <button type="button" class="task-check-btn ${isDone ? "is-checked" : ""} js-toggle-task-done"
+          data-task-id="${t.id}" data-next-status="${nextStatus}"
+          aria-label="${isDone ? "Reopen task" : "Mark task complete"}"
+          title="${isDone ? "Reopen task" : "Mark complete"}">${isDone ? "✓" : ""}</button>
+        <div class="task-row-body">
+          <button type="button" class="task-row-title js-edit-task" data-task-id="${t.id}">${escapeHtml(t.title)}</button>
+          ${t.notes ? `<div class="task-row-notes">${escapeHtml(t.notes)}</div>` : ""}
+          <div class="task-row-case-meta">
+            <span class="card-id-badge">#${t.caseId}</span>
+            <button type="button" class="dialog-usage-item-btn js-task-open-case" data-case-id="${t.caseId}">${escapeHtml(t.caseTitle)}</button>
+            <a href="/?id=${t.caseId}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Form &#8599;</a>
+          </div>
+        </div>
+      </div>
+      <div class="task-row-right">
+        ${formatDuePillHtml(t)}
+        <select class="task-inline-assignee-select" data-task-id="${t.id}" data-prev-assignee="${escapeHtml(t.assignedClerkUserId || "")}" aria-label="Assignee for task ${t.id}">
+          ${assigneeOptions}
+        </select>
+        <button type="button" class="btn-row-action js-edit-task" data-task-id="${t.id}">Edit</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderTasksPanel() {
+  const container = document.getElementById("tasksGroupedList");
+  const statsBadge = document.getElementById("tasksStatsBadge");
+  if (!container || !state.tasksLoaded) return;
+
+  const filtered = getFilteredTasks();
+  const c = state.taskCounts || {};
+  if (statsBadge) {
+    statsBadge.textContent = `${c.open || 0} open · ${c.overdue || 0} overdue`;
+  }
+
+  const closedCount = state.tasksStatusFilter === "open" ? countClosedTasksMatchingFilters() : 0;
+  const closedFooterHtml =
+    closedCount > 0
+      ? `<button type="button" class="tasks-closed-toggle-bar js-show-all-tasks">${closedCount} closed task${closedCount === 1 ? "" : "s"} &mdash; Show all tasks</button>`
+      : "";
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<p class="table-empty-cell">${
+      state.tasks.length === 0
+        ? "No follow-up tasks yet. Click '+ New Task' to add a dated review task."
+        : "No tasks match the current filters."
+    }</p>${closedFooterHtml}`;
+    return;
+  }
+
+  const legendHtml = `
+    <div class="tasks-legend-bar" aria-label="Due date urgency legend">
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-overdue" aria-hidden="true"></span>Overdue</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-due-soon" aria-hidden="true"></span>Next week (&le;7d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-upcoming" aria-hidden="true"></span>Upcoming (8&ndash;30d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-far-future" aria-hidden="true"></span>Far future (30+d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-undated" aria-hidden="true"></span>No due date</span>
+    </div>
+  `;
+
+  const sortBy = state.tasksSort || "due-asc";
+
+  if (sortBy === "updated-desc" || sortBy === "case-asc") {
+    const sorted = sortTasksList(filtered, sortBy);
+    const headerLabel =
+      sortBy === "updated-desc"
+        ? "Tasks (Sorted by Recently Updated)"
+        : "Tasks (Sorted by Case ID)";
+    container.innerHTML =
+      legendHtml +
+      `
+      <section class="tasks-group-card">
+        <div class="tasks-group-header">
+          <span>${escapeHtml(headerLabel)}</span>
+          <span>${sorted.length}</span>
+        </div>
+        <div class="tasks-list-rows">
+          ${sorted.map(buildTaskRowHtml).join("")}
+        </div>
+      </section>
+    ` +
+      closedFooterHtml;
+    return;
+  }
+
+  const groupDefs =
+    sortBy === "due-desc"
+      ? [
+          { key: "far", title: "Far Future (30+ days)", cls: "is-far-future", items: [] },
+          { key: "upcoming", title: "Upcoming (8–30 days)", cls: "is-upcoming", items: [] },
+          { key: "near", title: "Due Next Week (≤7 days)", cls: "is-due-soon", items: [] },
+          { key: "overdue", title: "Overdue", cls: "is-overdue", items: [] },
+          { key: "undated", title: "No Due Date", cls: "is-undated", items: [] },
+          { key: "closed", title: "Completed / Cancelled", cls: "", items: [] },
+        ]
+      : [
+          { key: "overdue", title: "Overdue", cls: "is-overdue", items: [] },
+          { key: "near", title: "Due Next Week (≤7 days)", cls: "is-due-soon", items: [] },
+          { key: "upcoming", title: "Upcoming (8–30 days)", cls: "is-upcoming", items: [] },
+          { key: "far", title: "Far Future (30+ days)", cls: "is-far-future", items: [] },
+          { key: "undated", title: "No Due Date", cls: "is-undated", items: [] },
+          { key: "closed", title: "Completed / Cancelled", cls: "", items: [] },
+        ];
+
+  const groupMap = new Map(groupDefs.map((g) => [g.key, g]));
+  filtered.forEach((t) => {
+    const urgency = getTaskUrgency(t);
+    const target = groupMap.get(urgency.key) || groupMap.get("undated");
+    target.items.push(t);
+  });
+
+  container.innerHTML =
+    legendHtml +
+    groupDefs
+      .filter((g) => g.items.length > 0)
+      .map((g) => {
+        const sortedItems = sortTasksList(g.items, sortBy);
+        return `
+      <section class="tasks-group-card ${g.cls}">
+        <div class="tasks-group-header">
+          <span>${escapeHtml(g.title)}</span>
+          <span>${sortedItems.length}</span>
+        </div>
+        <div class="tasks-list-rows">
+          ${sortedItems.map(buildTaskRowHtml).join("")}
+        </div>
+      </section>
+    `;
+      })
+      .join("") +
+    closedFooterHtml;
+}
+
+async function toggleTaskStatus(taskId, nextStatus, caseCtx = null) {
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch("/api/admin/tasks", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ id: taskId, status: nextStatus }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const tasks = [loadTasksData({ silent: true })];
+    if (caseCtx?.caseId) tasks.push(loadCaseModalTasks(caseCtx.caseId, caseCtx.token));
+    await Promise.all(tasks);
+    showToast(nextStatus === "done" ? "Marked task complete." : "Reopened task.", "success");
+  } catch (err) {
+    showToast(`Failed to update task: ${err.message}`, "error");
+  }
+}
+
+async function deleteTaskById(taskId, caseCtx = null) {
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch(`/api/admin/tasks?id=${encodeURIComponent(taskId)}`, {
+      method: "DELETE",
+      headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const tasks = [loadTasksData({ silent: true })];
+    if (caseCtx?.caseId) tasks.push(loadCaseModalTasks(caseCtx.caseId, caseCtx.token));
+    await Promise.all(tasks);
+    showToast("Deleted task.", "success");
+  } catch (err) {
+    showToast(`Failed to delete task: ${err.message}`, "error");
+  }
+}
+
+async function loadCaseModalTasks(caseId, token) {
+  const listEl = document.getElementById("editCaseTasksList");
+  const countEl = document.getElementById("editCaseTasksCount");
+  if (!listEl) return;
+  listEl.innerHTML = `<p class="dialog-usage-empty">Loading tasks...</p>`;
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch(`/api/admin/tasks?caseId=${encodeURIComponent(caseId)}`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (token !== caseModalState.requestToken) return;
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const list = Array.isArray(data.list) ? data.list : [];
+    state.caseModalTasks = list;
+    const openCnt = Number(data.counts?.open || 0);
+    const overdueCnt = Number(data.counts?.overdue || 0);
+    if (countEl) {
+      countEl.textContent = overdueCnt > 0 ? `${openCnt} open · ${overdueCnt} overdue` : `${openCnt} open`;
+    }
+    if (list.length === 0) {
+      listEl.innerHTML = `<p class="dialog-usage-empty">No follow-up tasks yet for this case.</p>`;
+      return;
+    }
+    listEl.innerHTML = list
+      .map((t) => {
+        const isDone = t.status === "done";
+        const nextStatus = isDone ? "open" : "done";
+        return `
+          <div class="case-task-mini-item ${isDone ? "is-done" : ""}">
+            <div class="task-row-left">
+              <button type="button" class="task-check-btn ${isDone ? "is-checked" : ""} js-case-task-toggle"
+                data-task-id="${t.id}" data-next-status="${nextStatus}"
+                aria-label="${isDone ? "Reopen task" : "Mark complete"}">${isDone ? "✓" : ""}</button>
+              <div class="task-row-body">
+                <button type="button" class="dialog-usage-item-btn case-task-mini-title js-case-task-open-edit" data-task-id="${t.id}">${escapeHtml(t.title)}</button>
+                <div class="task-row-case-meta">
+                  ${formatDuePillHtml(t)}
+                  <span class="dialog-usage-sub">👤 ${escapeHtml(t.assignedUserName || "Unassigned")}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    if (token !== caseModalState.requestToken) return;
+    listEl.innerHTML = `<p class="dialog-usage-empty">Failed to load tasks: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function initTasksPanelEvents() {
+  const searchInput = document.getElementById("tasksSearchInput");
+  const clearBtn = document.getElementById("tasksSearchClearBtn");
+  const statusSelect = document.getElementById("tasksStatusFilter");
+  const assigneeSelect = document.getElementById("tasksAssigneeFilter");
+  const sortSelect = document.getElementById("tasksSortSelect");
+  const createPanel = document.getElementById("tasksCreatePanel");
+  const createForm = document.getElementById("tasksCreateForm");
+  const errEl = document.getElementById("newTaskError");
+
+  populateTaskTypeSelects();
+
+  searchInput?.addEventListener("input", (e) => {
+    state.tasksSearch = e.target.value;
+    clearBtn?.classList.toggle("hidden", !state.tasksSearch);
+    renderTasksPanel();
+  });
+  clearBtn?.addEventListener("click", () => {
+    if (searchInput) searchInput.value = "";
+    state.tasksSearch = "";
+    clearBtn.classList.add("hidden");
+    renderTasksPanel();
+    searchInput?.focus();
+  });
+  statusSelect?.addEventListener("change", (e) => {
+    state.tasksStatusFilter = e.target.value;
+    renderTasksPanel();
+  });
+  assigneeSelect?.addEventListener("change", (e) => {
+    state.tasksAssigneeFilter = e.target.value;
+    renderTasksPanel();
+  });
+  sortSelect?.addEventListener("change", (e) => {
+    state.tasksSort = e.target.value;
+    renderTasksPanel();
+  });
+  document.getElementById("tasksAddToggleBtn")?.addEventListener("click", () => {
+    populateTaskTypeSelects();
+    populateTaskCaseAndAssigneeSelects();
+    createPanel?.classList.toggle("hidden");
+    if (createPanel && !createPanel.classList.contains("hidden")) {
+      document.getElementById("newTaskCaseSelect")?.focus();
+    }
+  });
+  document.getElementById("newTaskCancelBtn")?.addEventListener("click", () => {
+    createForm?.reset();
+    errEl?.classList.add("hidden");
+    createPanel?.classList.add("hidden");
+  });
+  document.getElementById("tasksRefreshBtn")?.addEventListener("click", () => {
+    loadTasksData();
+    showToast("Refreshed tasks.", "info");
+  });
+
+  createForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl?.classList.add("hidden");
+    const caseId = document.getElementById("newTaskCaseSelect")?.value;
+    const title = document.getElementById("newTaskTitle")?.value.trim();
+    const dueDate = document.getElementById("newTaskDueDate")?.value || null;
+    const assignedClerkUserId = document.getElementById("newTaskAssignee")?.value || null;
+    const notes = document.getElementById("newTaskNotes")?.value.trim() || null;
+
+    if (!caseId || !title) {
+      if (errEl) {
+        errEl.textContent = "Please choose a case and enter a task title.";
+        errEl.classList.remove("hidden");
+      }
+      return;
+    }
+
+    const submitBtn = document.getElementById("newTaskSubmitBtn");
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/tasks", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ caseId: Number(caseId), title, dueDate, assignedClerkUserId, notes }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      createForm.reset();
+      createPanel?.classList.add("hidden");
+      await loadTasksData({ silent: true });
+      showToast("Created follow-up task.", "success");
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("tasksGroupedList")?.addEventListener("click", (e) => {
+    const showAllBtn = e.target.closest(".js-show-all-tasks");
+    if (showAllBtn) {
+      state.tasksStatusFilter = "all";
+      if (statusSelect) statusSelect.value = "all";
+      renderTasksPanel();
+      return;
+    }
+    const toggleBtn = e.target.closest(".js-toggle-task-done");
+    if (toggleBtn) {
+      toggleTaskStatus(Number(toggleBtn.getAttribute("data-task-id")), toggleBtn.getAttribute("data-next-status"));
+      return;
+    }
+    const openCaseBtn = e.target.closest(".js-task-open-case");
+    if (openCaseBtn) {
+      openCaseEditModal(Number(openCaseBtn.getAttribute("data-case-id")));
+      return;
+    }
+    const editBtn = e.target.closest(".js-edit-task");
+    if (editBtn) {
+      openTaskEditModal(Number(editBtn.getAttribute("data-task-id")));
+    }
+  });
+
+  document.getElementById("tasksGroupedList")?.addEventListener("change", async (e) => {
+    const sel = e.target.closest(".task-inline-assignee-select");
+    if (!sel) return;
+    const tid = Number(sel.getAttribute("data-task-id"));
+    const prevVal = sel.getAttribute("data-prev-assignee") || "";
+    const nextVal = sel.value || null;
+    sel.disabled = true;
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/tasks", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ id: tid, assignedClerkUserId: nextVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      await loadTasksData({ silent: true });
+      showToast("Updated task assignee.", "success");
+    } catch (err) {
+      sel.value = prevVal;
+      showToast(`Failed to update assignee: ${err.message}`, "error");
+    } finally {
+      sel.disabled = false;
+    }
+  });
+}
+
+function readTaskModalValues() {
+  return {
+    title: document.getElementById("editTaskTitle")?.value.trim() || "",
+    dueDate: document.getElementById("editTaskDueDate")?.value || "",
+    assignedClerkUserId: document.getElementById("editTaskAssignee")?.value || "",
+    status: document.getElementById("editTaskStatus")?.value || "open",
+    notes: document.getElementById("editTaskNotes")?.value || "",
+  };
+}
+
+function isTaskModalDirty() {
+  if (!taskModalState.snapshot) return false;
+  return JSON.stringify(readTaskModalValues()) !== JSON.stringify(taskModalState.snapshot);
+}
+
+function openTaskEditModal(taskId) {
+  const t = state.tasks.find((item) => Number(item.id) === Number(taskId));
+  if (!t) return;
+
+  populateTaskTypeSelects();
+  populateTaskCaseAndAssigneeSelects();
+  taskModalState.id = t.id;
+  document.getElementById("taskEditIdBadge").textContent = `#${t.id}`;
+  document.getElementById("taskEditError").classList.add("hidden");
+  document.getElementById("taskDeleteConfirmBar")?.classList.add("hidden");
+  const caseLinkEl = document.getElementById("taskEditCaseLink");
+  if (caseLinkEl) {
+    caseLinkEl.innerHTML = `<span class="card-id-badge">#${t.caseId}</span> <strong>${escapeHtml(t.caseTitle)}</strong> <a href="/?id=${t.caseId}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Form &#8599;</a>`;
+  }
+  document.getElementById("editTaskTitle").value = t.title || "";
+  document.getElementById("editTaskDueDate").value = t.dueDate || "";
+  document.getElementById("editTaskAssignee").value = t.assignedClerkUserId || "";
+  document.getElementById("editTaskStatus").value = t.status || "open";
+  document.getElementById("editTaskNotes").value = t.notes || "";
+
+  taskModalState.snapshot = readTaskModalValues();
+  dialogControllers.task?.open();
+}
+
+function initTaskEditModal() {
+  const dialog = document.getElementById("taskEditDialog");
+  const form = document.getElementById("taskEditForm");
+  const errEl = document.getElementById("taskEditError");
+  const saveBtn = document.getElementById("taskEditSaveBtn");
+
+  dialogControllers.task = initModalDialogController(dialog, {
+    isDirtyCheck: isTaskModalDirty,
+    onReset() {
+      taskModalState = { id: null, snapshot: null };
+      errEl?.classList.add("hidden");
+      document.getElementById("taskDeleteConfirmBar")?.classList.add("hidden");
+    },
+  });
+
+  form?.addEventListener("input", () => dialogControllers.task?.syncDirtyState());
+  form?.addEventListener("change", () => dialogControllers.task?.syncDirtyState());
+
+  const delBtn = document.getElementById("taskDeleteBtn");
+  const confirmBar = document.getElementById("taskDeleteConfirmBar");
+  const confirmBtn = document.getElementById("taskDeleteConfirmBtn");
+  const cancelBtn = document.getElementById("taskDeleteCancelBtn");
+
+  delBtn?.addEventListener("click", () => {
+    if (!taskModalState.id) return;
+    errEl?.classList.add("hidden");
+    confirmBar?.classList.remove("hidden");
+  });
+  cancelBtn?.addEventListener("click", () => confirmBar?.classList.add("hidden"));
+  confirmBtn?.addEventListener("click", async () => {
+    const tid = taskModalState.id;
+    if (!tid) return;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Deleting...";
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders();
+      const res = await fetch(`/api/admin/tasks?id=${encodeURIComponent(tid)}`, {
+        method: "DELETE",
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      await loadTasksData({ silent: true });
+      dialogControllers.task?.forceClose("deleted");
+      showToast("Deleted task.", "success");
+    } catch (err) {
+      confirmBar?.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    } finally {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Confirm Delete";
+    }
+  });
+
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!taskModalState.id) return;
+    const curr = readTaskModalValues();
+    errEl?.classList.add("hidden");
+    if (!curr.title) {
+      errEl.textContent = "Task title is required.";
+      errEl.classList.remove("hidden");
+      document.getElementById("editTaskTitle")?.focus();
+      return;
+    }
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/tasks", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({
+          id: taskModalState.id,
+          title: curr.title,
+          dueDate: curr.dueDate || null,
+          assignedClerkUserId: curr.assignedClerkUserId || null,
+          status: curr.status,
+          notes: curr.notes,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      await loadTasksData({ silent: true });
+      taskModalState.snapshot = readTaskModalValues();
+      dialogControllers.task?.forceClose("saved");
+      showToast(`Saved task "${curr.title}".`, "success");
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");

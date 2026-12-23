@@ -4369,3 +4369,169 @@ html[data-app-env="local"] .env-indicator-badge {
     display: none !important;
   }
 }
+
+/* -------------------------------------------------------------
+ * Stage 8 Follow-up Tasks & Review Dates (Issue #5)
+ * ------------------------------------------------------------- */
+.stage8-tasks-section {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+}
+
+.stage8-tasks-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.stage8-tasks-summary {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.stage8-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0.65rem;
+}
+
+.stage8-task-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  font-size: 0.85rem;
+}
+
+.stage8-task-item.is-done .stage8-task-title {
+  text-decoration: line-through;
+  color: #64748b;
+}
+
+.stage8-task-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.stage8-task-toggle {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+  color: transparent;
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage8-task-toggle.is-checked {
+  background-color: #059669;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.stage8-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.stage8-due-pill {
+  padding: 0.08rem 0.45rem;
+  border-radius: 9999px;
+  background-color: #f1f5f9;
+  color: #475569;
+  font-weight: 600;
+}
+
+.stage8-due-pill.is-overdue {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.stage8-due-pill.is-due-soon {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.stage8-tasks-composer {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.stage8-task-form-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 150px 170px auto;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.stage8-task-notes-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.task-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.task-preset-chip {
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #475569;
+  border-radius: 9999px;
+  padding: 0.16rem 0.52rem;
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.task-preset-chip:hover {
+  border-color: #6366f1;
+  color: #3730a3;
+  background-color: #eef2ff;
+}
+
+.stage8-task-status {
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.stage8-task-status.is-error {
+  color: #b91c1c;
+}
+
+@media (max-width: 720px) {
+  .stage8-task-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
