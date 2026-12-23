@@ -4546,6 +4546,10 @@ function renderWorkflowPublishStatus() {
   if (ps.stagingPublishedAt) {
     metaParts.push(`<span>Staging updated: ${escapeHtml(formatTimestamp(ps.stagingPublishedAt))}</span>`);
   }
+  if (ps.stagingSlug) {
+    const stagingOrigin = (cfg?.stagingSiteUrl || "https://staging.pavecasebook.org").replace(/\/+$/, "");
+    metaParts.push(`<a href="${escapeHtml(`${stagingOrigin}/cases/${encodeURIComponent(ps.stagingSlug)}.html`)}" target="_blank" rel="noopener noreferrer">View staging page &#8599;</a>`);
+  }
   if (ps.liveSlug) {
     const liveOrigin = (cfg?.liveSiteUrl || "https://www.pavecasebook.org").replace(/\/+$/, "");
     metaParts.push(`<a href="${escapeHtml(`${liveOrigin}/cases/${encodeURIComponent(ps.liveSlug)}.html`)}" target="_blank" rel="noopener noreferrer">View live page &#8599;</a>`);
@@ -4571,6 +4575,7 @@ async function loadWorkflowPublishStatus() {
       canWrite: Boolean(data.canWrite),
       tokenStatus: data.tokenStatus || null,
       error: null,
+      stagingSiteUrl: data.stagingSiteUrl || "https://staging.pavecasebook.org",
       liveSiteUrl: data.liveSiteUrl || "https://www.pavecasebook.org",
     };
     state.publishStatus = data.cases?.[String(state.caseId)] || {

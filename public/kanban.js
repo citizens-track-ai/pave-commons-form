@@ -116,6 +116,7 @@ const state = {
     tokenStatus: null,
     error: null,
     repo: "citizens-track-ai/pave",
+    stagingSiteUrl: "https://staging.pavecasebook.org",
     liveSiteUrl: "https://www.pavecasebook.org",
     latestBuild: null,
     pendingRebuild: false,
@@ -2188,6 +2189,7 @@ async function loadPublishStatus({ silent = false } = {}) {
       tokenStatus: data.tokenStatus || null,
       error: null,
       repo: data.repo || state.publishStatus.repo,
+      stagingSiteUrl: data.stagingSiteUrl || state.publishStatus.stagingSiteUrl,
       liveSiteUrl: data.liveSiteUrl || state.publishStatus.liveSiteUrl,
       latestBuild: data.latestBuild || null,
       pendingRebuild: Boolean(data.pendingRebuild),
@@ -2330,6 +2332,11 @@ function renderCaseModalPublishSection(caseId) {
     if (st.stagingPublishedAt) {
       parts.push(`<span>Staging: ${escapeHtml(formatFullDateTime(st.stagingPublishedAt))}</span>`);
     }
+    if (st.stagingSlug) {
+      const stagingOrigin = (state.publishStatus.stagingSiteUrl || "https://staging.pavecasebook.org").replace(/\/+$/, "");
+      const stagingUrl = `${stagingOrigin}/cases/${encodeURIComponent(st.stagingSlug)}.html`;
+      parts.push(`<a href="${escapeHtml(stagingUrl)}" target="_blank" rel="noopener noreferrer">View staging page &#8599;</a>`);
+    }
     if (st.liveSlug) {
       const liveUrl = `${state.publishStatus.liveSiteUrl}/cases/${encodeURIComponent(st.liveSlug)}.html`;
       parts.push(`<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer">View live page &#8599;</a>`);
@@ -2454,6 +2461,7 @@ function renderPublishTab() {
   }
 
   const canWrite = Boolean(state.publishStatus.canWrite);
+  const stagingOrigin = (state.publishStatus.stagingSiteUrl || "https://staging.pavecasebook.org").replace(/\/+$/, "");
   const liveOrigin = (state.publishStatus.liveSiteUrl || "https://www.pavecasebook.org").replace(/\/+$/, "");
 
   tbody.innerHTML = filtered
@@ -2465,7 +2473,9 @@ function renderPublishTab() {
         ? `<span class="${getCurationBadgeClass(c.curationDecision)}">${escapeHtml(c.curationDecision)}</span>`
         : `<span class="muted-dash">&ndash;</span>`;
       const updatedIso = c.updatedAt || c.createdAt || "";
-      const btnLabel = st.staging === "not_published" ? "Publish to Staging" : "Re-publish";
+      const stagingLink = st.stagingSlug
+        ? `<a href="${escapeHtml(`${stagingOrigin}/cases/${encodeURIComponent(st.stagingSlug)}.html`)}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Staging &#8599;</a>`
+        : "";
       const liveLink = st.liveSlug
         ? `<a href="${escapeHtml(`${liveOrigin}/cases/${encodeURIComponent(st.liveSlug)}.html`)}" target="_blank" rel="noopener noreferrer" class="btn-card-open">Live &#8599;</a>`
         : "";
@@ -2474,6 +2484,12 @@ function renderPublishTab() {
         : !canWrite
         ? tok?.warning || "Read-only mode"
         : "";
+      let actionBtnHtml = "";
+      if (st.staging === "not_published") {
+        actionBtnHtml = `<button type="button" class="btn-row-action btn-row-publish js-publish-row-btn" data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"} title="${escapeHtml(disabledReason)}">Publish to Staging</button>`;
+      } else if (st.staging === "outdated") {
+        actionBtnHtml = `<button type="button" class="btn-row-action btn-row-publish js-publish-row-btn" data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"} title="${escapeHtml(disabledReason)}">Publish Update</button>`;
+      }
 
       return `
         <tr data-case-id="${c.id}">
@@ -2494,9 +2510,8 @@ function renderPublishTab() {
           <td class="col-updated">${formatUpdatedCellHtml(updatedIso, c.updatedByName)}</td>
           <td class="col-publish-action">
             <div class="publish-row-actions">
-              <button type="button" class="btn-row-action btn-row-publish js-publish-row-btn"
-                data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"}
-                title="${escapeHtml(disabledReason)}">${escapeHtml(btnLabel)}</button>
+              ${actionBtnHtml}
+              ${stagingLink}
               ${liveLink}
             </div>
           </td>

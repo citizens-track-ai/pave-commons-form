@@ -20,6 +20,9 @@ export function getPublishConfig(env) {
   const repo = String(env?.PAVE_SITE_REPO || "citizens-track-ai/pave").trim();
   const stagingBranch = String(env?.PAVE_SITE_STAGING_BRANCH || "staging").trim();
   const liveBranch = String(env?.PAVE_SITE_LIVE_BRANCH || "main").trim();
+  const stagingSiteUrl = String(env?.PAVE_SITE_STAGING_URL || "https://staging.pavecasebook.org")
+    .trim()
+    .replace(/\/+$/, "");
   const liveSiteUrl = String(env?.PAVE_SITE_LIVE_URL || "https://www.pavecasebook.org")
     .trim()
     .replace(/\/+$/, "");
@@ -34,6 +37,7 @@ export function getPublishConfig(env) {
     repo,
     stagingBranch,
     liveBranch,
+    stagingSiteUrl,
     liveSiteUrl,
     cdnOrigin,
   };

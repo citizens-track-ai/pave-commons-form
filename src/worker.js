@@ -686,6 +686,7 @@ export default {
             repo: cfg.repo,
             stagingBranch: cfg.stagingBranch,
             liveBranch: cfg.liveBranch,
+            stagingSiteUrl: cfg.stagingSiteUrl,
             liveSiteUrl: cfg.liveSiteUrl,
             stagingManifestUpdatedAt: stagingRes.manifest?.updatedAt || null,
             liveManifestUpdatedAt: liveRes.manifest?.updatedAt || null,
