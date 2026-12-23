@@ -125,6 +125,7 @@ const state = {
   },
   publishSearch: "",
   publishViewFilter: "eligible",
+  publishStatusFilter: "all",
   publishCurationFilter: "all",
 
   // Organisations
@@ -2417,13 +2418,18 @@ function renderPublishTab() {
   }
 
   const view = state.publishViewFilter || "eligible";
+  const statusFilter = state.publishStatusFilter || "all";
+  const explicitExcludedStatus = statusFilter === "Rejected" || statusFilter === "Duplicate";
   const filtered = state.cases.filter((c) => {
     if (!matchesCaseSearch(c, state.publishSearch)) return false;
+    if (statusFilter !== "all" && (c.workflowStatus || "Nomination").toLowerCase() !== statusFilter.toLowerCase()) {
+      return false;
+    }
     if (!matchesCurationFilter(c, state.publishCurationFilter)) return false;
     const eligible = isCaseEligibleToPublish(c);
     const st = state.publishStatus.cases?.[String(c.id)] || { staging: "not_published", live: "not_published" };
 
-    if (view === "eligible" && !eligible) return false;
+    if (view === "eligible" && !eligible && !explicitExcludedStatus) return false;
     if (view === "needs-action") {
       if (!eligible) return false;
       const isCurated = Boolean(c.curationDecision && c.curationDecision !== "Do not include");
@@ -2525,6 +2531,7 @@ function initPublishTabEvents() {
   const searchInput = document.getElementById("publishSearchInput");
   const clearBtn = document.getElementById("publishSearchClearBtn");
   const viewSelect = document.getElementById("publishViewFilter");
+  const statusSelect = document.getElementById("publishStatusFilter");
   const curationSelect = document.getElementById("publishCurationFilter");
   const statusEl = document.getElementById("publishActionStatus");
 
@@ -2542,6 +2549,10 @@ function initPublishTabEvents() {
   });
   viewSelect?.addEventListener("change", (e) => {
     state.publishViewFilter = e.target.value;
+    renderPublishTab();
+  });
+  statusSelect?.addEventListener("change", (e) => {
+    state.publishStatusFilter = e.target.value;
     renderPublishTab();
   });
   curationSelect?.addEventListener("change", (e) => {
