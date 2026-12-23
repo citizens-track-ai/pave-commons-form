@@ -2494,7 +2494,7 @@ function renderPublishTab() {
       if (st.staging === "not_published") {
         actionBtnHtml = `<button type="button" class="btn-row-action btn-row-publish js-publish-row-btn" data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"} title="${escapeHtml(disabledReason)}">Publish to Staging</button>`;
       } else if (st.staging === "outdated") {
-        actionBtnHtml = `<button type="button" class="btn-row-action btn-row-publish js-publish-row-btn" data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"} title="${escapeHtml(disabledReason)}">Publish Update</button>`;
+        actionBtnHtml = `<button type="button" class="btn-row-action btn-row-publish js-publish-row-btn" data-case-id="${c.id}" ${eligible && canWrite ? "" : "disabled"} title="${escapeHtml(disabledReason)}">Update staging</button>`;
       }
 
       return `
