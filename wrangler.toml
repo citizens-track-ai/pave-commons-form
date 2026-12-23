@@ -22,6 +22,11 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads"
 binding = "UPLOADS"
 
+[[r2_buckets]]
+bucket_name = "pave-attachments"
+binding = "PUBLIC_CDN"
+jurisdiction = "eu"
+
 [[send_email]]
 name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
@@ -35,6 +40,12 @@ CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
 CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
 NOTIFICATION_FROM = "notifications@pavecasebook.org"
 NOTIFICATIONS_ENABLED = "true"
+PAVE_SITE_REPO = "citizens-track-ai/pave"
+PAVE_SITE_STAGING_BRANCH = "staging"
+PAVE_SITE_LIVE_BRANCH = "main"
+PAVE_SITE_STAGING_URL = "https://staging.pavecasebook.org"
+PAVE_SITE_LIVE_URL = "https://www.pavecasebook.org"
+PUBLIC_CDN_ORIGIN = "https://cdn.pavecasebook.org"
 
 # Production custom domains (enable on cutover deploy or via `wrangler deploy --env production`)
 [env.production]
@@ -54,6 +65,11 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads"
 binding = "UPLOADS"
 
+[[env.production.r2_buckets]]
+bucket_name = "pave-attachments"
+binding = "PUBLIC_CDN"
+jurisdiction = "eu"
+
 [[env.production.send_email]]
 name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
@@ -67,6 +83,12 @@ CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
 CLERK_AUTHORIZED_PARTIES = "https://pave.tools.citizens-track.org,https://tools.citizens-track.org"
 NOTIFICATION_FROM = "notifications@pavecasebook.org"
 NOTIFICATIONS_ENABLED = "true"
+PAVE_SITE_REPO = "citizens-track-ai/pave"
+PAVE_SITE_STAGING_BRANCH = "staging"
+PAVE_SITE_LIVE_BRANCH = "main"
+PAVE_SITE_STAGING_URL = "https://staging.pavecasebook.org"
+PAVE_SITE_LIVE_URL = "https://www.pavecasebook.org"
+PUBLIC_CDN_ORIGIN = "https://cdn.pavecasebook.org"
 
 # Staging environment (uses isolated dev D1 & R2)
 [env.staging]
@@ -85,6 +107,11 @@ migrations_dir = "migrations"
 bucket_name = "pave-casebook-uploads-dev"
 binding = "UPLOADS"
 
+[[env.staging.r2_buckets]]
+bucket_name = "pave-attachments"
+binding = "PUBLIC_CDN"
+jurisdiction = "eu"
+
 [[env.staging.send_email]]
 name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
@@ -98,10 +125,21 @@ CLERK_FRONTEND_API = "https://clerk.tools.citizens-track.org"
 CLERK_AUTHORIZED_PARTIES = "https://pave-staging.tools.citizens-track.org,https://pave.tools.citizens-track.org,https://tools.citizens-track.org,http://localhost:8787,http://127.0.0.1:8787"
 NOTIFICATION_FROM = "notifications@pavecasebook.org"
 NOTIFICATIONS_ENABLED = "true"
+PAVE_SITE_REPO = "citizens-track-ai/pave"
+PAVE_SITE_STAGING_BRANCH = "staging"
+PAVE_SITE_LIVE_BRANCH = "main"
+PAVE_SITE_STAGING_URL = "https://staging.pavecasebook.org"
+PAVE_SITE_LIVE_URL = "https://www.pavecasebook.org"
+PUBLIC_CDN_ORIGIN = "https://cdn.pavecasebook.org"
 
 # No secrets are required for normal sign-in or RBAC:
 # JWTs are verified using public keys from CLERK_FRONTEND_API/.well-known/jwks.json
 # (or an optional pinned public PEM via CLERK_JWT_KEY).
+#
+# Required secret for publishing cases to citizens-track-ai/pave (Issue #4):
+# Fine-grained PAT scoped to contents:write + actions:write on citizens-track-ai/pave:
+# npx wrangler secret put GITHUB_PAVE_PUBLISH_TOKEN --env production
+# npx wrangler secret put GITHUB_PAVE_PUBLISH_TOKEN --env staging
 #
 # Optional secret — only needed for manual curator user-directory sync (POST /api/admin/sync-users):
 # npx wrangler secret put CLERK_SECRET_KEY --env production

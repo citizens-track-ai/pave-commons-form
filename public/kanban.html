@@ -80,6 +80,10 @@
             tabindex="-1" class="admin-tab">
             Cases Table <span class="tab-count-badge" id="tabCountCases">0</span>
           </button>
+          <button type="button" role="tab" id="tab-publish" aria-controls="panel-publish" aria-selected="false"
+            tabindex="-1" class="admin-tab">
+            Publish <span class="tab-count-badge" id="tabCountPublish">&ndash;</span>
+          </button>
           <button type="button" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false"
             tabindex="-1" class="admin-tab">
             Tasks <span class="tab-count-badge" id="tabCountTasks">&ndash;</span>
@@ -377,10 +381,24 @@
                 <option value="none">No Open Tasks</option>
               </select>
             </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesPublishFilter">Published:</label>
+              <select id="casesPublishFilter" class="kanban-select">
+                <option value="all">All States</option>
+                <option value="not_published">Not Published</option>
+                <option value="staging_outdated">Staging: Outdated</option>
+                <option value="staging_up_to_date">Staging: Up to date</option>
+                <option value="live_up_to_date">Live: Up to date</option>
+                <option value="live_outdated">Live: Outdated</option>
+              </select>
+            </div>
           </div>
 
           <div class="toolbar-actions-group">
             <span id="casesTableStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading cases...</span>
+            <span id="stagingBuildStatusBadge" class="publish-build-pill hidden" aria-live="polite"></span>
+            <button type="button" id="rebuildStagingBtn" class="btn-toolbar-secondary btn-rebuild-staging">Rebuild Staging Site</button>
             <button type="button" id="casesResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
             <button type="button" id="casesExportCsvBtn" class="btn-toolbar-secondary">Export CSV</button>
             <button type="button" id="casesExportJsonBtn" class="btn-toolbar-secondary">Export JSON</button>
@@ -419,6 +437,9 @@
                   <th scope="col" data-type="number" class="col-counts">
                     <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Content</button>
                   </th>
+                  <th scope="col" data-type="text" class="col-publish">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Published</button>
+                  </th>
                   <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
                     <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Updated</button>
                   </th>
@@ -426,7 +447,106 @@
                 </tr>
               </thead>
               <tbody id="casesTableBody">
-                <tr><td colspan="10" class="table-empty-cell">Loading cases...</td></tr>
+                <tr><td colspan="11" class="table-empty-cell">Loading cases...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 2A: WEBSITE PUBLICATION WORKFLOW (Issue #4)                -->
+      <!-- ================================================================ -->
+      <div id="panel-publish" role="tabpanel" aria-labelledby="tab-publish" class="admin-tabpanel" hidden>
+        <div id="publishTokenAlert" class="publish-token-alert hidden" role="alert"></div>
+
+        <section class="publish-overview-bar" aria-label="Publication summary and staging build controls">
+          <div class="publish-kpi-group">
+            <span id="publishKpiOutdated" class="publish-kpi-pill is-outdated">Outdated: &ndash;</span>
+            <span id="publishKpiStagingOk" class="publish-kpi-pill is-up-to-date">Staging OK: &ndash;</span>
+            <span id="publishKpiLiveOk" class="publish-kpi-pill is-live">Live OK: &ndash;</span>
+            <span id="publishKpiUnpublished" class="publish-kpi-pill">Unpublished: &ndash;</span>
+            <span id="publishTokenExpiryChip" class="publish-kpi-pill hidden"></span>
+          </div>
+          <div class="publish-overview-actions">
+            <span id="publishTabBuildBadge" class="publish-build-pill hidden" aria-live="polite"></span>
+            <button type="button" id="publishTabRebuildBtn" class="btn-toolbar-secondary btn-rebuild-staging">Rebuild Staging Site</button>
+            <button type="button" id="publishTabRefreshBtn" class="btn-toolbar-secondary">↻ Refresh Status</button>
+          </div>
+        </section>
+
+        <section class="kanban-toolbar" aria-label="Publish filters">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="publishSearchInput" class="kanban-search-input"
+                placeholder="Search title, ID, or org..." aria-label="Search cases to publish" />
+              <button type="button" id="publishSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear publish search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="publishViewFilter">View:</label>
+              <select id="publishViewFilter" class="kanban-select">
+                <option value="eligible" selected>All Eligible Cases</option>
+                <option value="needs-action">Needs Action (Outdated / Unpublished Curated)</option>
+                <option value="staging_outdated">Outdated on Staging</option>
+                <option value="not_published">Not Yet Published</option>
+                <option value="staging_up_to_date">Staging Up to Date</option>
+                <option value="live">Live on Main</option>
+                <option value="all">All Cases (incl. Excluded)</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="publishStatusFilter">Status:</label>
+              <select id="publishStatusFilter" class="kanban-select">
+                <option value="all">All Statuses</option>
+                <option value="Nomination">Nomination</option>
+                <option value="Submission">Submission</option>
+                <option value="Draft">Draft</option>
+                <option value="Under Review">Under Review</option>
+                <option value="Completed">Completed</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Duplicate">Duplicate</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="publishCurationFilter">Curation:</label>
+              <select id="publishCurationFilter" class="kanban-select">
+                <option value="all">All Decisions</option>
+                <option value="Featured Full Case">Featured Full Case</option>
+                <option value="Full Case">Full Case</option>
+                <option value="Mapping Entry">Mapping Entry</option>
+                <option value="undecided">Undecided / None</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-actions-group">
+            <span id="publishTableStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading...</span>
+          </div>
+        </section>
+
+        <p id="publishActionStatus" class="publish-status-msg publish-tab-status hidden" role="status"></p>
+
+        <section class="admin-table-section">
+          <div tabindex="0" role="region" aria-labelledby="publishTableCaption" class="table-wrapper">
+            <table id="publishTable" class="admin-data-table">
+              <caption id="publishTableCaption" class="sr-only">PAVE Case Book Publication Status</caption>
+              <thead>
+                <tr>
+                  <th scope="col" data-type="number" class="col-id">ID</th>
+                  <th scope="col" data-type="text" class="col-title">Project Title</th>
+                  <th scope="col" data-type="text" class="col-curation">Status / Curation</th>
+                  <th scope="col" data-type="text" class="col-publish">Staging</th>
+                  <th scope="col" data-type="text" class="col-publish">Live (Main)</th>
+                  <th scope="col" data-type="number" class="col-updated">Updated</th>
+                  <th scope="col" class="col-publish-action">Action</th>
+                </tr>
+              </thead>
+              <tbody id="publishTableBody">
+                <tr><td colspan="7" class="table-empty-cell">Open tab to check publication status...</td></tr>
               </tbody>
             </table>
           </div>
@@ -964,6 +1084,21 @@
             </div>
             <textarea id="editCaseJournal" name="researchJournalNotes" class="table-inline-input dialog-textarea" rows="5" placeholder="Internal research notes and update log..."></textarea>
           </div>
+
+          <section id="editCasePublishSection" class="dialog-subpanel publish-panel" aria-label="Website publication">
+            <div class="publish-panel-header">
+              <strong>Website Publication</strong>
+              <span id="editCasePublishStatePills" class="publish-pills-row">
+                <span class="publish-pill is-unknown">Not checked</span>
+              </span>
+            </div>
+            <div id="editCasePublishMeta" class="publish-panel-meta"></div>
+            <div class="publish-panel-actions">
+              <button type="button" id="editCasePublishStagingBtn" class="btn-row-action btn-publish-primary">Publish to Staging</button>
+              <button type="button" id="editCaseRebuildStagingBtn" class="btn-row-action">Rebuild Staging Site</button>
+            </div>
+            <p id="editCasePublishStatus" class="publish-status-msg hidden" role="status"></p>
+          </section>
 
           <div id="editCaseEditLinkRow" class="dialog-field hidden">
             <label for="editCaseSubmitterLink">Submitter Edit Link</label>

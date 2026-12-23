@@ -73,7 +73,20 @@ import {
 import {
   getCommentsAndRevisions,
   addCaseComment,
+  insertRevisionStatement,
 } from "./db/activity.js";
+import {
+  buildCasePublishBundle,
+  computeCasePublishStatus,
+} from "./publish/jekyllSerializer.js";
+import {
+  getPublishConfig,
+  evaluateTokenStatus,
+  readBranchManifest,
+  getLatestStagingBuild,
+  commitFilesToBranch,
+  triggerStagingRebuild,
+} from "./publish/githubPublisher.js";
 import {
   heartbeatPresence,
   clearPresence,
@@ -581,6 +594,242 @@ export default {
         const res = await deleteTask(env.DB, targetId, staff.user);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, ...res }, 200, corsHeaders);
+      }
+
+      // -------------------------------------------------------------------
+      // 3b. Website Publication Workflow (Issue #4 — admin host + editor/curator)
+      // -------------------------------------------------------------------
+      if (url.pathname === "/api/admin/publish/status" && request.method === "GET") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated || !staff.canEdit) {
+          return jsonResponse(
+            { error: staff.reason || "Staff editor or curator access required." },
+            staffAuthErrorStatus(staff),
+            corsHeaders
+          );
+        }
+
+        const cfg = getPublishConfig(env);
+
+        const [stagingRes, liveRes, buildRes, casesRes] = await Promise.all([
+          readBranchManifest(env, cfg.stagingBranch, { allowPublicFallback: true }),
+          readBranchManifest(env, cfg.liveBranch, { allowPublicFallback: true }),
+          getLatestStagingBuild(env),
+          env.DB.prepare(
+            "SELECT id, version, updated_at, curation_decision, workflow_status, project_title, airtable_id FROM cases ORDER BY id ASC"
+          ).all(),
+        ]);
+
+        const tokenExpired = Boolean(
+          stagingRes.tokenExpired || liveRes.tokenExpired || buildRes?.tokenExpired
+        );
+        const tokenExpiresAtHeader =
+          stagingRes.tokenExpiresAtHeader ||
+          liveRes.tokenExpiresAtHeader ||
+          buildRes?.tokenExpiresAtHeader ||
+          null;
+        const tokenStatus = evaluateTokenStatus({
+          configured: cfg.configured,
+          expired: tokenExpired,
+          expiresAtHeader: tokenExpiresAtHeader,
+          fallbackExpiresAt: cfg.fallbackExpiresAt,
+        });
+
+        if (stagingRes.error) {
+          return jsonResponse(
+            { error: stagingRes.error, configured: cfg.configured, canWrite: tokenStatus.canWrite, tokenStatus },
+            stagingRes.status || 502,
+            corsHeaders
+          );
+        }
+        if (liveRes.error) {
+          return jsonResponse(
+            { error: liveRes.error, configured: cfg.configured, canWrite: tokenStatus.canWrite, tokenStatus },
+            liveRes.status || 502,
+            corsHeaders
+          );
+        }
+
+        const latestBuild = buildRes?.run || null;
+        const stagingCases = stagingRes.manifest?.cases || {};
+        const liveCases = liveRes.manifest?.cases || {};
+        const caseStatuses = {};
+        const counts = {
+          notPublished: 0,
+          stagingUpToDate: 0,
+          stagingOutdated: 0,
+          liveUpToDate: 0,
+          liveOutdated: 0,
+        };
+
+        for (const row of casesRes.results || []) {
+          const st = computeCasePublishStatus(row, stagingCases[String(row.id)], liveCases[String(row.id)]);
+          caseStatuses[String(row.id)] = st;
+          if (st.staging === "not_published") counts.notPublished++;
+          else if (st.staging === "up_to_date") counts.stagingUpToDate++;
+          else if (st.staging === "outdated") counts.stagingOutdated++;
+          if (st.live === "up_to_date") counts.liveUpToDate++;
+          else if (st.live === "outdated") counts.liveOutdated++;
+        }
+
+        const manifestUpdatedMs = Date.parse(stagingRes.manifest?.updatedAt || "");
+        const latestBuildMs = Date.parse(latestBuild?.createdAt || "");
+        const pendingRebuild = Boolean(
+          Number.isFinite(manifestUpdatedMs) && (!Number.isFinite(latestBuildMs) || manifestUpdatedMs > latestBuildMs)
+        );
+
+        return jsonResponse(
+          {
+            configured: cfg.configured,
+            canWrite: tokenStatus.canWrite,
+            tokenStatus,
+            repo: cfg.repo,
+            stagingBranch: cfg.stagingBranch,
+            liveBranch: cfg.liveBranch,
+            stagingSiteUrl: cfg.stagingSiteUrl,
+            liveSiteUrl: cfg.liveSiteUrl,
+            stagingManifestUpdatedAt: stagingRes.manifest?.updatedAt || null,
+            liveManifestUpdatedAt: liveRes.manifest?.updatedAt || null,
+            latestBuild,
+            pendingRebuild,
+            counts,
+            cases: caseStatuses,
+          },
+          200,
+          { ...corsHeaders, "Cache-Control": "no-store" }
+        );
+      }
+
+      if (url.pathname === "/api/admin/publish/staging" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated || !staff.canEdit) {
+          return jsonResponse(
+            { error: staff.reason || "Staff editor or curator access required." },
+            staffAuthErrorStatus(staff),
+            corsHeaders
+          );
+        }
+
+        const cfg = getPublishConfig(env);
+        if (!cfg.configured) {
+          return jsonResponse(
+            { error: "GitHub publishing is not configured (missing GITHUB_PAVE_PUBLISH_TOKEN)." },
+            503,
+            corsHeaders
+          );
+        }
+
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        const caseId = Number(body?.caseId || body?.id);
+        if (!Number.isInteger(caseId) || caseId <= 0) {
+          return jsonResponse({ error: "Valid caseId is required." }, 400, corsHeaders);
+        }
+
+        await upsertUserInD1(env.DB, staff.user);
+
+        const stagingManifestRes = await readBranchManifest(env, cfg.stagingBranch);
+        if (stagingManifestRes.error) {
+          return jsonResponse(
+            { error: stagingManifestRes.error, tokenExpired: Boolean(stagingManifestRes.tokenExpired) },
+            stagingManifestRes.status || 502,
+            corsHeaders
+          );
+        }
+
+        const actorName = sanitizeString(
+          staff?.user?.displayName || staff?.user?.email || "Staff User",
+          200
+        );
+        const bundle = await buildCasePublishBundle(env.DB, caseId, {
+          stagingManifest: stagingManifestRes.manifest,
+          cdnOrigin: cfg.cdnOrigin,
+          uploadsBucket: env.UPLOADS || null,
+          cdnBucket: env.PUBLIC_CDN || null,
+          actorName,
+        });
+        if (bundle.error) {
+          return jsonResponse({ error: bundle.error }, bundle.status || 400, corsHeaders);
+        }
+
+        const commitRes = await commitFilesToBranch(env, {
+          branch: cfg.stagingBranch,
+          files: bundle.files,
+          deletions: bundle.deletions,
+          commitMessage: `Publish case #${bundle.caseId}: ${bundle.title}\n\nPublished to ${cfg.stagingBranch} by ${actorName} via PAVE Admin.`,
+        });
+        if (commitRes.error) {
+          return jsonResponse(
+            { error: commitRes.error, tokenExpired: Boolean(commitRes.tokenExpired) },
+            commitRes.status || 502,
+            corsHeaders
+          );
+        }
+
+        // Log publication in case_revisions WITHOUT bumping cases.version or cases.updated_at
+        await insertRevisionStatement(env.DB, {
+          caseId: bundle.caseId,
+          caseVersion: bundle.manifestEntry?.caseVersion ?? null,
+          actorClerkId: staff?.user?.id || null,
+          actorName,
+          actorEmail: staff?.user?.email || null,
+          actorType: "staff",
+          action: "PUBLISHED_TO_STAGING",
+          changes: [
+            {
+              field: "Website Publication",
+              dbColumn: null,
+              clientKey: "publishStaging",
+              oldValue: null,
+              newValue: `staging (${commitRes.commitSha.slice(0, 7)})`,
+              description: `Published case #${bundle.caseId} to staging branch (${commitRes.filesWritten} files written, ${commitRes.filesDeleted} removed)`,
+            },
+          ],
+        })
+          .run()
+          .catch((err) => console.warn("Failed to log PUBLISHED_TO_STAGING revision:", err?.message || err));
+
+        return jsonResponse(
+          {
+            success: true,
+            caseId: bundle.caseId,
+            slug: bundle.slug,
+            permId: bundle.permId,
+            commitSha: commitRes.commitSha,
+            commitUrl: commitRes.commitUrl,
+            filesWritten: commitRes.filesWritten,
+            filesDeleted: commitRes.filesDeleted,
+            cdnStats: bundle.cdnStats,
+            manifestEntry: bundle.manifestEntry,
+          },
+          200,
+          { ...corsHeaders, "Cache-Control": "no-store" }
+        );
+      }
+
+      if (url.pathname === "/api/admin/publish/rebuild-staging" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated || !staff.canEdit) {
+          return jsonResponse(
+            { error: staff.reason || "Staff editor or curator access required." },
+            staffAuthErrorStatus(staff),
+            corsHeaders
+          );
+        }
+
+        const res = await triggerStagingRebuild(env);
+        if (res.error) {
+          return jsonResponse(
+            { error: res.error, tokenExpired: Boolean(res.tokenExpired) },
+            res.status || 502,
+            corsHeaders
+          );
+        }
+        return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
       }
 
       // -------------------------------------------------------------------
