@@ -81,6 +81,7 @@ import {
 } from "./publish/jekyllSerializer.js";
 import {
   getPublishConfig,
+  evaluateTokenStatus,
   readBranchManifest,
   getLatestStagingBuild,
   commitFilesToBranch,
@@ -609,47 +610,47 @@ export default {
         }
 
         const cfg = getPublishConfig(env);
-        if (!cfg.configured) {
-          return jsonResponse(
-            {
-              configured: false,
-              error: "GitHub publishing is not configured (missing GITHUB_PAVE_PUBLISH_TOKEN).",
-              repo: cfg.repo,
-              stagingBranch: cfg.stagingBranch,
-              liveBranch: cfg.liveBranch,
-              liveSiteUrl: cfg.liveSiteUrl,
-              latestBuild: null,
-              pendingRebuild: false,
-              counts: {
-                notPublished: 0,
-                stagingUpToDate: 0,
-                stagingOutdated: 0,
-                liveUpToDate: 0,
-                liveOutdated: 0,
-              },
-              cases: {},
-            },
-            200,
-            { ...corsHeaders, "Cache-Control": "no-store" }
-          );
-        }
 
-        const [stagingRes, liveRes, latestBuild, casesRes] = await Promise.all([
-          readBranchManifest(env, cfg.stagingBranch),
-          readBranchManifest(env, cfg.liveBranch),
+        const [stagingRes, liveRes, buildRes, casesRes] = await Promise.all([
+          readBranchManifest(env, cfg.stagingBranch, { allowPublicFallback: true }),
+          readBranchManifest(env, cfg.liveBranch, { allowPublicFallback: true }),
           getLatestStagingBuild(env),
           env.DB.prepare(
             "SELECT id, version, updated_at, curation_decision, workflow_status, project_title, airtable_id FROM cases ORDER BY id ASC"
           ).all(),
         ]);
 
+        const tokenExpired = Boolean(
+          stagingRes.tokenExpired || liveRes.tokenExpired || buildRes?.tokenExpired
+        );
+        const tokenExpiresAtHeader =
+          stagingRes.tokenExpiresAtHeader ||
+          liveRes.tokenExpiresAtHeader ||
+          buildRes?.tokenExpiresAtHeader ||
+          null;
+        const tokenStatus = evaluateTokenStatus({
+          configured: cfg.configured,
+          expired: tokenExpired,
+          expiresAtHeader: tokenExpiresAtHeader,
+          fallbackExpiresAt: cfg.fallbackExpiresAt,
+        });
+
         if (stagingRes.error) {
-          return jsonResponse({ error: stagingRes.error, configured: true }, stagingRes.status || 502, corsHeaders);
+          return jsonResponse(
+            { error: stagingRes.error, configured: cfg.configured, canWrite: tokenStatus.canWrite, tokenStatus },
+            stagingRes.status || 502,
+            corsHeaders
+          );
         }
         if (liveRes.error) {
-          return jsonResponse({ error: liveRes.error, configured: true }, liveRes.status || 502, corsHeaders);
+          return jsonResponse(
+            { error: liveRes.error, configured: cfg.configured, canWrite: tokenStatus.canWrite, tokenStatus },
+            liveRes.status || 502,
+            corsHeaders
+          );
         }
 
+        const latestBuild = buildRes?.run || null;
         const stagingCases = stagingRes.manifest?.cases || {};
         const liveCases = liveRes.manifest?.cases || {};
         const caseStatuses = {};
@@ -679,7 +680,9 @@ export default {
 
         return jsonResponse(
           {
-            configured: true,
+            configured: cfg.configured,
+            canWrite: tokenStatus.canWrite,
+            tokenStatus,
             repo: cfg.repo,
             stagingBranch: cfg.stagingBranch,
             liveBranch: cfg.liveBranch,
@@ -730,7 +733,11 @@ export default {
 
         const stagingManifestRes = await readBranchManifest(env, cfg.stagingBranch);
         if (stagingManifestRes.error) {
-          return jsonResponse({ error: stagingManifestRes.error }, stagingManifestRes.status || 502, corsHeaders);
+          return jsonResponse(
+            { error: stagingManifestRes.error, tokenExpired: Boolean(stagingManifestRes.tokenExpired) },
+            stagingManifestRes.status || 502,
+            corsHeaders
+          );
         }
 
         const actorName = sanitizeString(
@@ -755,7 +762,11 @@ export default {
           commitMessage: `Publish case #${bundle.caseId}: ${bundle.title}\n\nPublished to ${cfg.stagingBranch} by ${actorName} via PAVE Admin.`,
         });
         if (commitRes.error) {
-          return jsonResponse({ error: commitRes.error }, commitRes.status || 502, corsHeaders);
+          return jsonResponse(
+            { error: commitRes.error, tokenExpired: Boolean(commitRes.tokenExpired) },
+            commitRes.status || 502,
+            corsHeaders
+          );
         }
 
         // Log publication in case_revisions WITHOUT bumping cases.version or cases.updated_at
@@ -811,7 +822,11 @@ export default {
 
         const res = await triggerStagingRebuild(env);
         if (res.error) {
-          return jsonResponse({ error: res.error }, res.status || 502, corsHeaders);
+          return jsonResponse(
+            { error: res.error, tokenExpired: Boolean(res.tokenExpired) },
+            res.status || 502,
+            corsHeaders
+          );
         }
         return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
       }

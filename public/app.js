@@ -4500,9 +4500,9 @@ function renderWorkflowPublishStatus() {
   }
 
   const cfg = state.publishConfig;
-  if (cfg && !cfg.configured) {
-    badgesEl.innerHTML = `<span class="publish-pill is-unknown">Unconfigured</span>`;
-    metaEl.innerHTML = `<span>${escapeHtml(cfg.error || "GitHub publish token not configured.")}</span>`;
+  if (cfg?.error) {
+    badgesEl.innerHTML = `<span class="publish-pill is-unknown">Unavailable</span>`;
+    metaEl.innerHTML = `<span>${escapeHtml(cfg.error)}</span>`;
     if (pubBtn) pubBtn.disabled = true;
     if (rebuildBtn) rebuildBtn.disabled = true;
     return;
@@ -4538,7 +4538,11 @@ function renderWorkflowPublishStatus() {
       ? `Cannot publish: status is '${state.workflowStatus}'.`
       : null;
 
+  const canWrite = cfg ? Boolean(cfg.canWrite) : true;
   const metaParts = [];
+  if (cfg?.tokenStatus?.warning) {
+    metaParts.push(`<span>${escapeHtml(cfg.tokenStatus.warning)}</span>`);
+  }
   if (ps.stagingPublishedAt) {
     metaParts.push(`<span>Staging updated: ${escapeHtml(formatTimestamp(ps.stagingPublishedAt))}</span>`);
   }
@@ -4549,8 +4553,8 @@ function renderWorkflowPublishStatus() {
   if (blockedReason) metaParts.push(`<span>${escapeHtml(blockedReason)}</span>`);
   metaEl.innerHTML = metaParts.join("");
 
-  if (pubBtn) pubBtn.disabled = Boolean(blockedReason);
-  if (rebuildBtn) rebuildBtn.disabled = false;
+  if (pubBtn) pubBtn.disabled = Boolean(blockedReason || !canWrite);
+  if (rebuildBtn) rebuildBtn.disabled = !canWrite;
 }
 
 async function loadWorkflowPublishStatus() {
@@ -4564,7 +4568,9 @@ async function loadWorkflowPublishStatus() {
 
     state.publishConfig = {
       configured: Boolean(data.configured),
-      error: data.error || null,
+      canWrite: Boolean(data.canWrite),
+      tokenStatus: data.tokenStatus || null,
+      error: null,
       liveSiteUrl: data.liveSiteUrl || "https://www.pavecasebook.org",
     };
     state.publishStatus = data.cases?.[String(state.caseId)] || {
@@ -4572,7 +4578,7 @@ async function loadWorkflowPublishStatus() {
       live: "not_published",
     };
   } catch (err) {
-    state.publishConfig = { configured: false, error: err.message };
+    state.publishConfig = { configured: false, canWrite: false, tokenStatus: null, error: err.message };
   } finally {
     renderWorkflowPublishStatus();
   }
@@ -4606,7 +4612,10 @@ function initWorkflowPublishControls() {
         body: JSON.stringify({ caseId: state.caseId }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        if (data.tokenExpired) loadWorkflowPublishStatus();
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
 
       const sha = String(data.commitSha || "").slice(0, 7);
       const cdnInfo = data.cdnStats?.copied ? `, ${data.cdnStats.copied} media copied to CDN` : "";
@@ -4640,7 +4649,10 @@ function initWorkflowPublishControls() {
         headers: await getStaffHeaders({ "Content-Type": "application/json" }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) {
+        if (data.tokenExpired) loadWorkflowPublishStatus();
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
 
       if (statusEl) {
         statusEl.innerHTML = `Staging rebuild triggered (<a href="${escapeHtml(data.actionsUrl || "#")}" target="_blank" rel="noopener noreferrer">View GitHub Action</a>).`;

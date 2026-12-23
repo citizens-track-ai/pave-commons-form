@@ -3027,3 +3027,167 @@ dialog.admin-edit-dialog.is-confirming-discard .btn-toolbar-danger {
   color: inherit;
   text-decoration: underline;
 }
+
+.tab-count-badge.is-warning {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.publish-token-alert {
+  padding: 0.7rem 0.95rem;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  margin-bottom: 0.85rem;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #334155;
+}
+
+.publish-token-alert.hidden {
+  display: none;
+}
+
+.publish-token-alert.is-expired {
+  background-color: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.publish-token-alert.is-expiring {
+  background-color: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.publish-token-alert.is-unconfigured {
+  background-color: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.publish-overview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.95rem;
+  margin-bottom: 0.85rem;
+  border-radius: 10px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.publish-kpi-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.publish-kpi-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.publish-kpi-pill.is-outdated {
+  background-color: #fffbeb;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.publish-kpi-pill.is-up-to-date,
+.publish-kpi-pill.is-live {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.publish-kpi-pill.is-token-warn {
+  background-color: #fef3c7;
+  color: #92400e;
+  border-color: #f59e0b;
+}
+
+.publish-overview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.publish-tab-status {
+  margin-bottom: 0.7rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 6px;
+  background-color: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.publish-tab-status.is-error {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+}
+
+.col-publish-action {
+  white-space: nowrap;
+  min-width: 150px;
+}
+
+.btn-row-publish {
+  background-color: #0f766e;
+  color: #ffffff;
+  border: 1px solid #0f766e;
+}
+
+.btn-row-publish:hover:not(:disabled) {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+}
+
+.btn-row-publish:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.publish-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.card-publish-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  padding: 0.08rem 0.4rem;
+  border-radius: 9999px;
+  font-size: 0.67rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.card-publish-badge.is-up-to-date {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.card-publish-badge.is-outdated {
+  background-color: #fffbeb;
+  color: #92400e;
+  border-color: #fcd34d;
+}

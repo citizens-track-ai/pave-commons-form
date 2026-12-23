@@ -62,6 +62,11 @@ import {
   computeCasePublishStatus,
   buildCasePublishBundle,
 } from "../src/publish/jekyllSerializer.js";
+import {
+  parseGitHubTokenExpiration,
+  evaluateTokenStatus,
+  formatGitHubWriteError,
+} from "../src/publish/githubPublisher.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -772,6 +777,56 @@ async function runRepositoryTests() {
     }
   }
   console.log("✓ Jekyll publish bundle, CDN sync, reverse links, deletions & privacy guards passed.");
+
+  // --- GitHub PAT expiry parsing, advance warning & actionable errors ---
+  const fixedNow = Date.parse("2026-12-23T12:00:00Z");
+  const expUtc = parseGitHubTokenExpiration("2027-01-02 12:00:00 UTC", fixedNow);
+  assert.equal(expUtc.dateStr, "2027-01-02");
+  assert.equal(expUtc.daysRemaining, 10);
+  const expTz = parseGitHubTokenExpiration("2027-01-02 12:00:00 +0000", fixedNow);
+  assert.equal(expTz.dateStr, "2027-01-02");
+  assert.equal(parseGitHubTokenExpiration("not-a-date", fixedNow), null);
+
+  assert.equal(evaluateTokenStatus({ configured: false, nowMs: fixedNow }).state, "unconfigured");
+  assert.equal(evaluateTokenStatus({ configured: false, nowMs: fixedNow }).canWrite, false);
+  const expFlag = evaluateTokenStatus({ configured: true, expired: true, nowMs: fixedNow });
+  assert.equal(expFlag.state, "expired");
+  assert.equal(expFlag.canWrite, false);
+  assert.ok(expFlag.warning.includes("GITHUB_PAVE_PUBLISH_TOKEN"));
+
+  const expSoon = evaluateTokenStatus({
+    configured: true,
+    expiresAtHeader: "2027-01-02 12:00:00 UTC",
+    nowMs: fixedNow,
+  });
+  assert.equal(expSoon.state, "expiring_soon");
+  assert.equal(expSoon.canWrite, true);
+  assert.ok(expSoon.warning.includes("10 days"));
+
+  const expValid = evaluateTokenStatus({
+    configured: true,
+    expiresAtHeader: "2027-06-01 12:00:00 UTC",
+    nowMs: fixedNow,
+  });
+  assert.equal(expValid.state, "valid");
+  assert.equal(expValid.canWrite, true);
+  assert.equal(expValid.warning, null);
+
+  const err401 = formatGitHubWriteError({ status: 401, headers: new Headers() }, "Bad credentials", "publish case");
+  assert.equal(err401.status, 401);
+  assert.equal(err401.tokenExpired, true);
+  assert.ok(err401.error.toLowerCase().includes("expired"));
+
+  const err403Scope = formatGitHubWriteError({ status: 403, headers: new Headers({ "x-ratelimit-remaining": "50" }) }, "Forbidden", "publish case");
+  assert.equal(err403Scope.status, 403);
+  assert.ok(err403Scope.error.includes("Contents"));
+
+  const err403Rate = formatGitHubWriteError({ status: 403, headers: new Headers({ "x-ratelimit-remaining": "0" }) }, "rate limit", "publish case");
+  assert.equal(err403Rate.status, 429);
+
+  const err422 = formatGitHubWriteError({ status: 422, headers: new Headers() }, "conflict", "update branch staging");
+  assert.equal(err422.status, 409);
+  console.log("✓ GitHub PAT expiry detection, warnings & actionable error formatting passed.");
 }
 
 const DB_NAME = "pave-casebook-db";
