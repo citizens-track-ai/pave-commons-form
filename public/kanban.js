@@ -131,6 +131,7 @@ const state = {
   tasksSearch: "",
   tasksStatusFilter: "open",
   tasksAssigneeFilter: "all",
+  tasksSort: "due-asc",
   tasksToday: new Date().toISOString().slice(0, 10),
   caseModalTasks: [],
 
@@ -4746,20 +4747,114 @@ function getFilteredTasks() {
   });
 }
 
-function formatDuePillHtml(task) {
+function getTaskUrgency(task) {
+  if (!task || task.status !== "open") {
+    return {
+      key: "closed",
+      cssClass: "",
+      label: task?.dueDate || "No date",
+      daysDiff: null,
+    };
+  }
   if (!task.dueDate) {
-    return `<span class="task-due-pill">No date</span>`;
+    return {
+      key: "undated",
+      cssClass: "is-undated",
+      label: "No date",
+      daysDiff: null,
+    };
   }
   const today = getTodayUtcStr();
-  const weekEnd = getWeekAheadUtcStr();
-  if (task.status === "open" && task.dueDate < today) {
-    return `<span class="task-due-pill is-overdue">Overdue · ${escapeHtml(task.dueDate)}</span>`;
+  const dueMs = Date.parse(`${task.dueDate}T00:00:00Z`);
+  const todayMs = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(dueMs) || !Number.isFinite(todayMs)) {
+    return {
+      key: "undated",
+      cssClass: "is-undated",
+      label: task.dueDate,
+      daysDiff: null,
+    };
   }
-  if (task.status === "open" && task.dueDate <= weekEnd) {
-    const label = task.dueDate === today ? "Due today" : `Due ${task.dueDate}`;
-    return `<span class="task-due-pill is-due-soon">${escapeHtml(label)}</span>`;
+  const daysDiff = Math.round((dueMs - todayMs) / 86400000);
+  if (daysDiff < 0) {
+    return {
+      key: "overdue",
+      cssClass: "is-overdue",
+      label: `Overdue ${Math.abs(daysDiff)}d · ${task.dueDate}`,
+      daysDiff,
+    };
   }
-  return `<span class="task-due-pill">${escapeHtml(task.dueDate)}</span>`;
+  if (daysDiff === 0) {
+    return {
+      key: "near",
+      cssClass: "is-due-soon",
+      label: `Due today · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  if (daysDiff <= 7) {
+    return {
+      key: "near",
+      cssClass: "is-due-soon",
+      label: `In ${daysDiff}d · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  if (daysDiff <= 30) {
+    return {
+      key: "upcoming",
+      cssClass: "is-upcoming",
+      label: `In ${daysDiff}d · ${task.dueDate}`,
+      daysDiff,
+    };
+  }
+  return {
+    key: "far",
+    cssClass: "is-far-future",
+    label: `Far future (${daysDiff}d) · ${task.dueDate}`,
+    daysDiff,
+  };
+}
+
+function formatDuePillHtml(task) {
+  const urgency = getTaskUrgency(task);
+  const cls = urgency.cssClass ? ` ${urgency.cssClass}` : "";
+  return `<span class="task-due-pill${cls}">${escapeHtml(urgency.label)}</span>`;
+}
+
+function sortTasksList(list, sortBy = "due-asc") {
+  const arr = [...list];
+  const compareDueAsc = (a, b) => {
+    const aHas = Boolean(a.dueDate);
+    const bHas = Boolean(b.dueDate);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (aHas && a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    return (Number(a.caseId) - Number(b.caseId)) || (Number(a.id) - Number(b.id));
+  };
+  const compareDueDesc = (a, b) => {
+    const aHas = Boolean(a.dueDate);
+    const bHas = Boolean(b.dueDate);
+    if (aHas !== bHas) return aHas ? -1 : 1;
+    if (aHas && a.dueDate !== b.dueDate) return b.dueDate.localeCompare(a.dueDate);
+    return (Number(a.caseId) - Number(b.caseId)) || (Number(a.id) - Number(b.id));
+  };
+
+  arr.sort((a, b) => {
+    if (sortBy === "due-desc") return compareDueDesc(a, b);
+    if (sortBy === "updated-desc") {
+      const aTime = String(a.updatedAt || a.createdAt || "");
+      const bTime = String(b.updatedAt || b.createdAt || "");
+      if (aTime !== bTime) return bTime.localeCompare(aTime);
+      return Number(b.id) - Number(a.id);
+    }
+    if (sortBy === "case-asc") {
+      const diff = Number(a.caseId) - Number(b.caseId);
+      if (diff !== 0) return diff;
+      return compareDueAsc(a, b);
+    }
+    return compareDueAsc(a, b);
+  });
+  return arr;
 }
 
 function countClosedTasksMatchingFilters() {
@@ -4793,6 +4888,7 @@ function countClosedTasksMatchingFilters() {
 function buildTaskRowHtml(t) {
   const isDone = t.status === "done";
   const nextStatus = isDone ? "open" : "done";
+  const urgency = getTaskUrgency(t);
   const users = getSortedAssignableUsers();
   const assigneeOptions = [
     `<option value="">Unassigned</option>`,
@@ -4803,8 +4899,11 @@ function buildTaskRowHtml(t) {
           `<option value="${escapeHtml(u.id)}" ${t.assignedClerkUserId === u.id ? "selected" : ""}>${escapeHtml(u.displayName || u.email || u.id)}</option>`
       ),
   ].join("");
+  const rowClasses = ["task-row-item"];
+  if (isDone) rowClasses.push("is-done");
+  if (urgency.cssClass) rowClasses.push(urgency.cssClass);
   return `
-    <div class="task-row-item ${isDone ? "is-done" : ""}" data-task-id="${t.id}">
+    <div class="${rowClasses.join(" ")}" data-task-id="${t.id}">
       <div class="task-row-left">
         <button type="button" class="task-check-btn ${isDone ? "is-checked" : ""} js-toggle-task-done"
           data-task-id="${t.id}" data-next-status="${nextStatus}"
@@ -4857,39 +4956,87 @@ function renderTasksPanel() {
     return;
   }
 
-  const today = getTodayUtcStr();
-  const weekEnd = getWeekAheadUtcStr();
-  const groups = [
-    { key: "overdue", title: "Overdue", cls: "is-overdue", items: [] },
-    { key: "due-soon", title: "Due This Week", cls: "is-due-soon", items: [] },
-    { key: "upcoming", title: "Upcoming & Undated", cls: "", items: [] },
-    { key: "closed", title: "Completed / Cancelled", cls: "", items: [] },
-  ];
+  const legendHtml = `
+    <div class="tasks-legend-bar" aria-label="Due date urgency legend">
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-overdue" aria-hidden="true"></span>Overdue</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-due-soon" aria-hidden="true"></span>Next week (&le;7d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-upcoming" aria-hidden="true"></span>Upcoming (8&ndash;30d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-far-future" aria-hidden="true"></span>Far future (30+d)</span>
+      <span class="tasks-legend-item"><span class="tasks-legend-dot is-undated" aria-hidden="true"></span>No due date</span>
+    </div>
+  `;
 
+  const sortBy = state.tasksSort || "due-asc";
+
+  if (sortBy === "updated-desc" || sortBy === "case-asc") {
+    const sorted = sortTasksList(filtered, sortBy);
+    const headerLabel =
+      sortBy === "updated-desc"
+        ? "Tasks (Sorted by Recently Updated)"
+        : "Tasks (Sorted by Case ID)";
+    container.innerHTML =
+      legendHtml +
+      `
+      <section class="tasks-group-card">
+        <div class="tasks-group-header">
+          <span>${escapeHtml(headerLabel)}</span>
+          <span>${sorted.length}</span>
+        </div>
+        <div class="tasks-list-rows">
+          ${sorted.map(buildTaskRowHtml).join("")}
+        </div>
+      </section>
+    ` +
+      closedFooterHtml;
+    return;
+  }
+
+  const groupDefs =
+    sortBy === "due-desc"
+      ? [
+          { key: "far", title: "Far Future (30+ days)", cls: "is-far-future", items: [] },
+          { key: "upcoming", title: "Upcoming (8–30 days)", cls: "is-upcoming", items: [] },
+          { key: "near", title: "Due Next Week (≤7 days)", cls: "is-due-soon", items: [] },
+          { key: "overdue", title: "Overdue", cls: "is-overdue", items: [] },
+          { key: "undated", title: "No Due Date", cls: "is-undated", items: [] },
+          { key: "closed", title: "Completed / Cancelled", cls: "", items: [] },
+        ]
+      : [
+          { key: "overdue", title: "Overdue", cls: "is-overdue", items: [] },
+          { key: "near", title: "Due Next Week (≤7 days)", cls: "is-due-soon", items: [] },
+          { key: "upcoming", title: "Upcoming (8–30 days)", cls: "is-upcoming", items: [] },
+          { key: "far", title: "Far Future (30+ days)", cls: "is-far-future", items: [] },
+          { key: "undated", title: "No Due Date", cls: "is-undated", items: [] },
+          { key: "closed", title: "Completed / Cancelled", cls: "", items: [] },
+        ];
+
+  const groupMap = new Map(groupDefs.map((g) => [g.key, g]));
   filtered.forEach((t) => {
-    if (t.status !== "open") groups[3].items.push(t);
-    else if (t.dueDate && t.dueDate < today) groups[0].items.push(t);
-    else if (t.dueDate && t.dueDate <= weekEnd) groups[1].items.push(t);
-    else groups[2].items.push(t);
+    const urgency = getTaskUrgency(t);
+    const target = groupMap.get(urgency.key) || groupMap.get("undated");
+    target.items.push(t);
   });
 
   container.innerHTML =
-    groups
+    legendHtml +
+    groupDefs
       .filter((g) => g.items.length > 0)
-      .map(
-        (g) => `
+      .map((g) => {
+        const sortedItems = sortTasksList(g.items, sortBy);
+        return `
       <section class="tasks-group-card ${g.cls}">
         <div class="tasks-group-header">
           <span>${escapeHtml(g.title)}</span>
-          <span>${g.items.length}</span>
+          <span>${sortedItems.length}</span>
         </div>
         <div class="tasks-list-rows">
-          ${g.items.map(buildTaskRowHtml).join("")}
+          ${sortedItems.map(buildTaskRowHtml).join("")}
         </div>
       </section>
-    `
-      )
-      .join("") + closedFooterHtml;
+    `;
+      })
+      .join("") +
+    closedFooterHtml;
 }
 
 async function toggleTaskStatus(taskId, nextStatus, caseCtx = null) {
@@ -4987,6 +5134,7 @@ function initTasksPanelEvents() {
   const clearBtn = document.getElementById("tasksSearchClearBtn");
   const statusSelect = document.getElementById("tasksStatusFilter");
   const assigneeSelect = document.getElementById("tasksAssigneeFilter");
+  const sortSelect = document.getElementById("tasksSortSelect");
   const createPanel = document.getElementById("tasksCreatePanel");
   const createForm = document.getElementById("tasksCreateForm");
   const errEl = document.getElementById("newTaskError");
@@ -5011,6 +5159,10 @@ function initTasksPanelEvents() {
   });
   assigneeSelect?.addEventListener("change", (e) => {
     state.tasksAssigneeFilter = e.target.value;
+    renderTasksPanel();
+  });
+  sortSelect?.addEventListener("change", (e) => {
+    state.tasksSort = e.target.value;
     renderTasksPanel();
   });
   document.getElementById("tasksAddToggleBtn")?.addEventListener("click", () => {
