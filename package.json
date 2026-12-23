@@ -12,7 +12,9 @@
     "db:migrate:local": "wrangler d1 migrations apply pave-casebook-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply pave-casebook-db --remote",
     "db:migrate:staging": "wrangler d1 migrations apply pave-casebook-db-dev --env staging --remote",
-    "db:export": "wrangler d1 export pave-casebook-db --remote --output=backup.sql",
+    "db:export": "node scripts/export-d1-backup.js --remote --env production --output=backup.sql",
+    "db:export:local": "node scripts/export-d1-backup.js --local --output=backup.sql",
+    "db:verify-backup": "bash scripts/verify-d1-backup.sh",
     "test": "node scripts/test-policy-engine.js",
     "test:d1": "node scripts/test-d1-integration.js",
     "update-schema": "node scripts/update-case-fields.js"

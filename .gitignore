@@ -12,6 +12,13 @@ node_modules/
 # Generated migration data dumps
 migrations/seed_*.sql
 
+# Local database backups and encryption keys
+backup.sql
+backups/
+*.sql.gz
+*.sql.gz.age
+*.agekey
+
 # Logs
 npm-debug.log*
 yarn-debug.log*

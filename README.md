@@ -45,7 +45,7 @@ Add optional `CLERK_JWT_KEY` (or `CLERK_SECRET_KEY` only if testing `/api/admin/
   node scripts/migrate-nocodb-to-d1-r2.js --r2-bucket pave-casebook-uploads-dev --local
   node scripts/verify-migration.js --local
   ```
-- **Schema Backups**: `npm run db:export` exports a full `.sql` dump from remote D1.
+- **Schema Backups**: `npm run db:export` exports a full `.sql` dump from remote D1, and `npm run db:verify-backup -- backup.sql` verifies SQLite integrity and table counts. Automated daily D1 + R2 backups to Google Drive are configured in [`.github/workflows/backup.yml`](.github/workflows/backup.yml) — see [`docs/BACKUP_AND_RESTORE.md`](docs/BACKUP_AND_RESTORE.md) for setup and disaster recovery runbooks.
 
 ---
 

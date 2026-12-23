@@ -1,0 +1,298 @@
+name: Automated Backup (D1 + R2 -> Google Drive)
+
+on:
+  schedule:
+    # Daily at 03:00 UTC
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Cloudflare environment to back up"
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+      skip_r2:
+        description: "Skip incremental R2 media backup"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Export and verify D1 only (do not upload to Google Drive)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pave-backup-${{ inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+      GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+      GDRIVE_SHARED_DRIVE_ID: ${{ secrets.GDRIVE_SHARED_DRIVE_ID }}
+      GDRIVE_ROOT_FOLDER_ID: ${{ secrets.GDRIVE_ROOT_FOLDER_ID }}
+      GDRIVE_IMPERSONATE_EMAIL: ${{ secrets.GDRIVE_IMPERSONATE_EMAIL }}
+      GDRIVE_RCLONE_TOKEN: ${{ secrets.GDRIVE_RCLONE_TOKEN }}
+      GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+      GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+      GDRIVE_FOLDER_PREFIX: ${{ vars.GDRIVE_FOLDER_PREFIX || 'PAVE-Backups' }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      INPUT_ENV: ${{ inputs.environment || 'production' }}
+      INPUT_SKIP_R2: ${{ inputs.skip_r2 || false }}
+      INPUT_DRY_RUN: ${{ inputs.dry_run || false }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install sqlite3, rclone, and age
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sqlite3 rclone age
+
+      - name: Resolve environment configuration
+        id: cfg
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_ENV" == "staging" ]]; then
+            DB_NAME="pave-casebook-db-dev"
+            R2_BUCKET="pave-casebook-uploads-dev"
+          else
+            DB_NAME="pave-casebook-db"
+            R2_BUCKET="pave-casebook-uploads"
+          fi
+
+          TIMESTAMP="$(date -u +%Y-%m-%d_%H%M%SZ)"
+          DAY_OF_MONTH="$(date -u +%d)"
+          WORK_DIR="$RUNNER_TEMP/pave-backup"
+          mkdir -p "$WORK_DIR"
+          chmod 700 "$WORK_DIR"
+
+          RAW_NAME="${DB_NAME}-${TIMESTAMP}.sql"
+
+          {
+            echo "env_name=$INPUT_ENV"
+            echo "db_name=$DB_NAME"
+            echo "r2_bucket=$R2_BUCKET"
+            echo "timestamp=$TIMESTAMP"
+            echo "day_of_month=$DAY_OF_MONTH"
+            echo "work_dir=$WORK_DIR"
+            echo "raw_name=$RAW_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Export D1 database
+        run: |
+          set -euo pipefail
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo "Error: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets are required." >&2
+            exit 1
+          fi
+          RAW_PATH="${{ steps.cfg.outputs.work_dir }}/${{ steps.cfg.outputs.raw_name }}"
+          node scripts/export-d1-backup.js \
+            --remote \
+            --env "${{ steps.cfg.outputs.env_name }}" \
+            --db-name "${{ steps.cfg.outputs.db_name }}" \
+            --output "$RAW_PATH"
+          ls -lh "$RAW_PATH"
+
+      - name: Verify D1 backup integrity
+        run: |
+          set -euo pipefail
+          RAW_PATH="${{ steps.cfg.outputs.work_dir }}/${{ steps.cfg.outputs.raw_name }}"
+          SUMMARY="$(bash scripts/verify-d1-backup.sh "$RAW_PATH" --markdown)"
+          echo "$SUMMARY"
+          {
+            echo "$SUMMARY"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compress and optionally encrypt D1 backup
+        id: pkg
+        run: |
+          set -euo pipefail
+          WORK_DIR="${{ steps.cfg.outputs.work_dir }}"
+          RAW_NAME="${{ steps.cfg.outputs.raw_name }}"
+          RAW_PATH="$WORK_DIR/$RAW_NAME"
+          GZ_NAME="${RAW_NAME}.gz"
+          GZ_PATH="$WORK_DIR/$GZ_NAME"
+
+          gzip -9 "$RAW_PATH"
+
+          if [[ -n "$BACKUP_AGE_PUBLIC_KEY" ]]; then
+            FINAL_NAME="${GZ_NAME}.age"
+            FINAL_PATH="$WORK_DIR/$FINAL_NAME"
+            age -r "$BACKUP_AGE_PUBLIC_KEY" -o "$FINAL_PATH" "$GZ_PATH"
+            rm -f "$GZ_PATH"
+            ENCRYPTED="yes (age)"
+          else
+            FINAL_NAME="$GZ_NAME"
+            FINAL_PATH="$GZ_PATH"
+            ENCRYPTED="no (set BACKUP_AGE_PUBLIC_KEY to enable)"
+            echo "::warning::BACKUP_AGE_PUBLIC_KEY is not set; D1 dump will be uploaded compressed without age encryption."
+          fi
+
+          SIZE_HUMAN="$(du -h "$FINAL_PATH" | cut -f1)"
+          {
+            echo "final_name=$FINAL_NAME"
+            echo "final_path=$FINAL_PATH"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "- **Environment**: \`${{ steps.cfg.outputs.env_name }}\` (\`${{ steps.cfg.outputs.db_name }}\`)"
+            echo "- **Packaged file**: \`${FINAL_NAME}\` (${SIZE_HUMAN})"
+            echo "- **Encrypted**: ${ENCRYPTED}"
+            echo "- **Dry run**: \`${INPUT_DRY_RUN}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure rclone
+        if: ${{ env.INPUT_DRY_RUN != 'true' }}
+        id: rclone_cfg
+        run: |
+          set -euo pipefail
+          umask 077
+          RCLONE_DIR="$RUNNER_TEMP/rclone"
+          mkdir -p "$RCLONE_DIR"
+          RCLONE_CONF="$RCLONE_DIR/rclone.conf"
+
+          if [[ -n "$GDRIVE_SERVICE_ACCOUNT_JSON" ]]; then
+            SA_FILE="$RCLONE_DIR/gdrive-sa.json"
+            if [[ "$GDRIVE_SERVICE_ACCOUNT_JSON" == \{* ]]; then
+              printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" > "$SA_FILE"
+            else
+              printf '%s' "$GDRIVE_SERVICE_ACCOUNT_JSON" | base64 --decode > "$SA_FILE"
+            fi
+
+            if [[ -z "$GDRIVE_SHARED_DRIVE_ID" && -z "$GDRIVE_IMPERSONATE_EMAIL" ]]; then
+              echo "Error: Using a Google Service Account requires GDRIVE_SHARED_DRIVE_ID (recommended) or GDRIVE_IMPERSONATE_EMAIL to avoid 403 storageQuotaExceeded." >&2
+              exit 1
+            fi
+
+            {
+              echo "[gdrive]"
+              echo "type = drive"
+              echo "scope = drive"
+              echo "service_account_file = ${SA_FILE}"
+              [[ -n "$GDRIVE_SHARED_DRIVE_ID" ]] && echo "team_drive = ${GDRIVE_SHARED_DRIVE_ID}"
+              [[ -n "$GDRIVE_ROOT_FOLDER_ID" ]] && echo "root_folder_id = ${GDRIVE_ROOT_FOLDER_ID}"
+              [[ -n "$GDRIVE_IMPERSONATE_EMAIL" ]] && echo "impersonate = ${GDRIVE_IMPERSONATE_EMAIL}"
+              echo ""
+            } >> "$RCLONE_CONF"
+            echo "gdrive_auth=service_account" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$GDRIVE_RCLONE_TOKEN" ]]; then
+            {
+              echo "[gdrive]"
+              echo "type = drive"
+              echo "scope = drive"
+              echo "token = ${GDRIVE_RCLONE_TOKEN}"
+              [[ -n "$GDRIVE_CLIENT_ID" ]] && echo "client_id = ${GDRIVE_CLIENT_ID}"
+              [[ -n "$GDRIVE_CLIENT_SECRET" ]] && echo "client_secret = ${GDRIVE_CLIENT_SECRET}"
+              [[ -n "$GDRIVE_ROOT_FOLDER_ID" ]] && echo "root_folder_id = ${GDRIVE_ROOT_FOLDER_ID}"
+              echo ""
+            } >> "$RCLONE_CONF"
+            echo "gdrive_auth=oauth2" >> "$GITHUB_OUTPUT"
+          else
+            echo "Error: Configure either GDRIVE_SERVICE_ACCOUNT_JSON (+ GDRIVE_SHARED_DRIVE_ID) or GDRIVE_RCLONE_TOKEN." >&2
+            exit 1
+          fi
+
+          if [[ -n "$R2_ACCESS_KEY_ID" && -n "$R2_SECRET_ACCESS_KEY" ]]; then
+            {
+              echo "[r2]"
+              echo "type = s3"
+              echo "provider = Cloudflare"
+              echo "access_key_id = ${R2_ACCESS_KEY_ID}"
+              echo "secret_access_key = ${R2_SECRET_ACCESS_KEY}"
+              echo "endpoint = https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+              echo "acl = private"
+              echo "no_check_bucket = true"
+              echo ""
+            } >> "$RCLONE_CONF"
+            echo "r2_configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "r2_configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "rclone_conf=$RCLONE_CONF" >> "$GITHUB_OUTPUT"
+
+      - name: Upload D1 backup to Google Drive
+        if: ${{ env.INPUT_DRY_RUN != 'true' }}
+        run: |
+          set -euo pipefail
+          RCLONE_CONF="${{ steps.rclone_cfg.outputs.rclone_conf }}"
+          ENV_NAME="${{ steps.cfg.outputs.env_name }}"
+          FINAL_PATH="${{ steps.pkg.outputs.final_path }}"
+          FINAL_NAME="${{ steps.pkg.outputs.final_name }}"
+          DAY_OF_MONTH="${{ steps.cfg.outputs.day_of_month }}"
+
+          DAILY_DEST="gdrive:${GDRIVE_FOLDER_PREFIX}/${ENV_NAME}/d1/daily"
+          MONTHLY_DEST="gdrive:${GDRIVE_FOLDER_PREFIX}/${ENV_NAME}/d1/monthly"
+
+          rclone --config "$RCLONE_CONF" copyto "$FINAL_PATH" "${DAILY_DEST}/${FINAL_NAME}"
+          echo "Uploaded daily backup to ${DAILY_DEST}/${FINAL_NAME}"
+
+          if [[ "$DAY_OF_MONTH" == "01" ]]; then
+            rclone --config "$RCLONE_CONF" copyto "$FINAL_PATH" "${MONTHLY_DEST}/${FINAL_NAME}"
+            echo "Uploaded monthly archive to ${MONTHLY_DEST}/${FINAL_NAME}"
+          fi
+
+          # Retain 90 days of daily dumps; monthly archives are kept indefinitely
+          rclone --config "$RCLONE_CONF" delete "$DAILY_DEST" --min-age 90d
+
+          echo "- **Google Drive D1 upload**: \`${DAILY_DEST}/${FINAL_NAME}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mirror R2 uploads to Google Drive (append-only)
+        if: ${{ env.INPUT_DRY_RUN != 'true' && env.INPUT_SKIP_R2 != 'true' && steps.rclone_cfg.outputs.r2_configured == 'true' }}
+        run: |
+          set -euo pipefail
+          RCLONE_CONF="${{ steps.rclone_cfg.outputs.rclone_conf }}"
+          ENV_NAME="${{ steps.cfg.outputs.env_name }}"
+          R2_BUCKET="${{ steps.cfg.outputs.r2_bucket }}"
+          R2_DEST="gdrive:${GDRIVE_FOLDER_PREFIX}/${ENV_NAME}/r2-uploads"
+
+          # Intentionally uses `rclone copy` (NOT `sync`) so accidental R2 deletions never wipe Drive backups
+          rclone --config "$RCLONE_CONF" copy "r2:${R2_BUCKET}" "$R2_DEST" \
+            --fast-list \
+            --transfers 4 \
+            --checkers 8 \
+            --tpslimit 8 \
+            --drive-chunk-size 32M \
+            --stats-one-line \
+            --stats 30s
+
+          echo "- **Google Drive R2 mirror**: \`${R2_DEST}\` (append-only \`rclone copy\`)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Note skipped R2 backup
+        if: ${{ env.INPUT_DRY_RUN != 'true' && (env.INPUT_SKIP_R2 == 'true' || steps.rclone_cfg.outputs.r2_configured != 'true') }}
+        run: |
+          if [[ "$INPUT_SKIP_R2" == "true" ]]; then
+            echo "- **Google Drive R2 mirror**: skipped (\`skip_r2=true\`)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY not set; R2 media mirror was skipped."
+            echo "- **Google Drive R2 mirror**: skipped (R2 credentials not configured)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Clean up temporary files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/rclone" "$RUNNER_TEMP/pave-backup"
