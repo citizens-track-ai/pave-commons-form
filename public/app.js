@@ -41,6 +41,8 @@ const state = {
   comments: [],
   revisions: [],
   editKeyEvents: [],
+  publishStatus: null,
+  publishConfig: null,
   activityWarning: null,
   activeDrawerTab: "comments",
   lastSavedCaseFields: null,
@@ -665,6 +667,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initJournalAddEntryBtn();
   initStage8TasksControls();
   initWorkflowEditLinkControls();
+  initWorkflowPublishControls();
   initMessagesManager();
   initStaffAuthAndDrawer();
   initEditAutoSaveControls();
@@ -1617,6 +1620,7 @@ async function checkEditMode() {
       if (signOffInput) signOffInput.value = c.caseSignOffLog || "";
       updateWorkflowEditLinkUI(c.id, c.editKey || state.editKey);
       renderWorkflowEditKeyLog();
+      loadWorkflowPublishStatus();
       if (state.staffCanEdit && workflowRow) {
         workflowRow.classList.remove("hidden");
         if (workflowSelect) workflowSelect.value = c.workflowStatus || "Submission";
@@ -4478,6 +4482,179 @@ function initWorkflowEditLinkControls() {
     } finally {
       confirmBtn.disabled = false;
       confirmBtn.textContent = origText;
+    }
+  });
+}
+
+function renderWorkflowPublishStatus() {
+  const badgesEl = document.getElementById("workflowPublishBadges");
+  const metaEl = document.getElementById("workflowPublishMeta");
+  const pubBtn = document.getElementById("workflowPublishStagingBtn");
+  const rebuildBtn = document.getElementById("workflowRebuildStagingBtn");
+  if (!badgesEl || !metaEl) return;
+
+  if (!state.staffCanEdit || !state.caseId) {
+    badgesEl.innerHTML = `<span class="publish-pill is-unknown">Save case first</span>`;
+    if (pubBtn) pubBtn.disabled = true;
+    return;
+  }
+
+  const cfg = state.publishConfig;
+  if (cfg && !cfg.configured) {
+    badgesEl.innerHTML = `<span class="publish-pill is-unknown">Unconfigured</span>`;
+    metaEl.innerHTML = `<span>${escapeHtml(cfg.error || "GitHub publish token not configured.")}</span>`;
+    if (pubBtn) pubBtn.disabled = true;
+    if (rebuildBtn) rebuildBtn.disabled = true;
+    return;
+  }
+
+  const ps = state.publishStatus;
+  if (!ps) {
+    badgesEl.innerHTML = `<span class="publish-pill is-unknown">Not checked</span>`;
+    metaEl.innerHTML = "";
+    if (pubBtn) pubBtn.disabled = false;
+    return;
+  }
+
+  const pills = [];
+  if (ps.staging === "up_to_date") {
+    pills.push(`<span class="publish-pill is-up-to-date">Staging ✓</span>`);
+  } else if (ps.staging === "outdated") {
+    pills.push(`<span class="publish-pill is-outdated">Staging ↻ Outdated</span>`);
+  }
+  if (ps.live === "up_to_date") {
+    pills.push(`<span class="publish-pill is-up-to-date">Live ✓</span>`);
+  } else if (ps.live === "outdated") {
+    pills.push(`<span class="publish-pill is-outdated">Live ↻ Outdated</span>`);
+  }
+  badgesEl.innerHTML = pills.length > 0
+    ? pills.join("")
+    : `<span class="publish-pill is-not-published">Not published</span>`;
+
+  const blockedReason =
+    state.curationDecision === "Do not include"
+      ? "Cannot publish: marked 'Do not include'."
+      : state.workflowStatus === "Rejected" || state.workflowStatus === "Duplicate"
+      ? `Cannot publish: status is '${state.workflowStatus}'.`
+      : null;
+
+  const metaParts = [];
+  if (ps.stagingPublishedAt) {
+    metaParts.push(`<span>Staging updated: ${escapeHtml(formatTimestamp(ps.stagingPublishedAt))}</span>`);
+  }
+  if (ps.liveSlug) {
+    const liveOrigin = (cfg?.liveSiteUrl || "https://www.pavecasebook.org").replace(/\/+$/, "");
+    metaParts.push(`<a href="${escapeHtml(`${liveOrigin}/cases/${encodeURIComponent(ps.liveSlug)}.html`)}" target="_blank" rel="noopener noreferrer">View live page &#8599;</a>`);
+  }
+  if (blockedReason) metaParts.push(`<span>${escapeHtml(blockedReason)}</span>`);
+  metaEl.innerHTML = metaParts.join("");
+
+  if (pubBtn) pubBtn.disabled = Boolean(blockedReason);
+  if (rebuildBtn) rebuildBtn.disabled = false;
+}
+
+async function loadWorkflowPublishStatus() {
+  if (!state.staffCanEdit || !state.caseId) return;
+  try {
+    const res = await fetch("/api/admin/publish/status", {
+      headers: await getStaffHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    state.publishConfig = {
+      configured: Boolean(data.configured),
+      error: data.error || null,
+      liveSiteUrl: data.liveSiteUrl || "https://www.pavecasebook.org",
+    };
+    state.publishStatus = data.cases?.[String(state.caseId)] || {
+      staging: "not_published",
+      live: "not_published",
+    };
+  } catch (err) {
+    state.publishConfig = { configured: false, error: err.message };
+  } finally {
+    renderWorkflowPublishStatus();
+  }
+}
+
+function initWorkflowPublishControls() {
+  const pubBtn = document.getElementById("workflowPublishStagingBtn");
+  const rebuildBtn = document.getElementById("workflowRebuildStagingBtn");
+  const refreshBtn = document.getElementById("workflowRefreshPublishBtn");
+  const statusEl = document.getElementById("workflowPublishStatus");
+
+  refreshBtn?.addEventListener("click", () => {
+    if (statusEl) statusEl.classList.add("hidden");
+    loadWorkflowPublishStatus();
+  });
+
+  pubBtn?.addEventListener("click", async () => {
+    if (!state.staffCanEdit || !state.caseId) return;
+    pubBtn.disabled = true;
+    const origText = pubBtn.textContent;
+    pubBtn.textContent = "Publishing...";
+    if (statusEl) {
+      statusEl.classList.add("hidden");
+      statusEl.classList.remove("is-error");
+    }
+
+    try {
+      const res = await fetch("/api/admin/publish/staging", {
+        method: "POST",
+        headers: await getStaffHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ caseId: state.caseId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      const sha = String(data.commitSha || "").slice(0, 7);
+      const cdnInfo = data.cdnStats?.copied ? `, ${data.cdnStats.copied} media copied to CDN` : "";
+      if (statusEl) {
+        statusEl.innerHTML = `Published to staging (<a href="${escapeHtml(data.commitUrl || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(sha)}</a> · ${Number(data.filesWritten || 0)} files${escapeHtml(cdnInfo)}). Click "Rebuild Staging Site" when ready.`;
+        statusEl.classList.remove("hidden", "is-error");
+      }
+      await loadWorkflowPublishStatus();
+      refreshRevisionDrawerAfterTaskChange();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Publish failed: ${err.message}`;
+        statusEl.classList.add("is-error");
+        statusEl.classList.remove("hidden");
+      }
+    } finally {
+      pubBtn.disabled = false;
+      pubBtn.textContent = origText;
+      renderWorkflowPublishStatus();
+    }
+  });
+
+  rebuildBtn?.addEventListener("click", async () => {
+    if (!state.staffCanEdit) return;
+    rebuildBtn.disabled = true;
+    const origText = rebuildBtn.textContent;
+    rebuildBtn.textContent = "Triggering...";
+    try {
+      const res = await fetch("/api/admin/publish/rebuild-staging", {
+        method: "POST",
+        headers: await getStaffHeaders({ "Content-Type": "application/json" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      if (statusEl) {
+        statusEl.innerHTML = `Staging rebuild triggered (<a href="${escapeHtml(data.actionsUrl || "#")}" target="_blank" rel="noopener noreferrer">View GitHub Action</a>).`;
+        statusEl.classList.remove("hidden", "is-error");
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Rebuild failed: ${err.message}`;
+        statusEl.classList.add("is-error");
+        statusEl.classList.remove("hidden");
+      }
+    } finally {
+      rebuildBtn.disabled = false;
+      rebuildBtn.textContent = origText;
     }
   });
 }

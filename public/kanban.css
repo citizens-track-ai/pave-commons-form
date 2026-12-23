@@ -2867,3 +2867,163 @@ dialog.admin-edit-dialog.is-confirming-discard .btn-toolbar-danger {
   font-size: 0.72rem;
   white-space: nowrap;
 }
+
+/* ========================================================================== */
+/* Website Publication Workflow (Issue #4)                                    */
+/* ========================================================================== */
+
+.publish-pills-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  align-items: center;
+}
+
+.publish-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.publish-pill.is-up-to-date {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.publish-pill.is-outdated {
+  background-color: #fffbeb;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.publish-pill.is-not-published,
+.publish-pill.is-unknown {
+  background-color: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
+}
+
+.publish-build-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+  white-space: nowrap;
+}
+
+.publish-build-pill.is-pending {
+  background-color: #fffbeb;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.publish-build-pill.is-ok {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.publish-build-pill.is-running {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.publish-build-pill.is-failed {
+  background-color: #fef2f2;
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+
+.btn-rebuild-staging.is-pending {
+  border-color: #f59e0b;
+  background-color: #fffbeb;
+  color: #92400e;
+  font-weight: 700;
+}
+
+.publish-panel {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.publish-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  color: #0f172a;
+}
+
+.publish-panel-meta {
+  font-size: 0.76rem;
+  color: #475569;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.publish-panel-meta a {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.publish-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.btn-publish-primary {
+  background-color: #0f766e;
+  color: #ffffff;
+  border-color: #0f766e;
+}
+
+.btn-publish-primary:hover:not(:disabled) {
+  background-color: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
+}
+
+.btn-publish-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.publish-status-msg {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #047857;
+}
+
+.publish-status-msg.is-error {
+  color: #b91c1c;
+}
+
+.publish-status-msg a {
+  color: inherit;
+  text-decoration: underline;
+}

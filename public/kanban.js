@@ -104,7 +104,22 @@ const state = {
   casesAssigneeFilter: "all",
   casesCurationFilter: "all",
   casesTasksFilter: "all",
+  casesPublishFilter: "all",
   casesContextFilter: null,
+
+  // Website Publication Status (Issue #4)
+  publishStatus: {
+    loaded: false,
+    loading: false,
+    configured: false,
+    error: null,
+    repo: "citizens-track-ai/pave",
+    liveSiteUrl: "https://www.pavecasebook.org",
+    latestBuild: null,
+    pendingRebuild: false,
+    cases: {},
+    counts: {},
+  },
 
   // Organisations
   organisations: [],
@@ -1302,6 +1317,8 @@ function activateTab(tabName, { updateHash = true } = {}) {
     loadParticipantsData();
   } else if (target === "tasks" && !state.tasksLoaded && !state.tasksLoading) {
     loadTasksData();
+  } else if (target === "cases" && !state.publishStatus.loaded && !state.publishStatus.loading) {
+    loadPublishStatus();
   } else if (target === "cases") {
     renderCasesTable();
   }
@@ -2004,8 +2021,240 @@ function getFilteredCasesForTable() {
       if (state.casesTasksFilter === "has-overdue" && overdueCnt === 0) return false;
       if (state.casesTasksFilter === "none" && openCnt > 0) return false;
     }
+    if (state.casesPublishFilter !== "all") {
+      const ps = state.publishStatus.cases?.[String(c.id)] || { staging: "not_published", live: "not_published" };
+      if (state.casesPublishFilter === "not_published" && ps.staging !== "not_published" && ps.live !== "not_published") return false;
+      if (state.casesPublishFilter === "staging_outdated" && ps.staging !== "outdated") return false;
+      if (state.casesPublishFilter === "staging_up_to_date" && ps.staging !== "up_to_date") return false;
+      if (state.casesPublishFilter === "live_up_to_date" && ps.live !== "up_to_date") return false;
+      if (state.casesPublishFilter === "live_outdated" && ps.live !== "outdated") return false;
+    }
     return true;
   });
+}
+
+function formatPublishPillsHtml(caseId) {
+  if (!state.publishStatus.loaded) {
+    return `<span class="publish-pill is-unknown">...</span>`;
+  }
+  if (!state.publishStatus.configured) {
+    return `<span class="publish-pill is-unknown" title="${escapeHtml(state.publishStatus.error || "Not configured")}">Unconfigured</span>`;
+  }
+  const st = state.publishStatus.cases?.[String(caseId)] || { staging: "not_published", live: "not_published" };
+  const pills = [];
+  if (st.staging === "up_to_date") {
+    pills.push(`<span class="publish-pill is-up-to-date" title="Staging is up to date">Staging ✓</span>`);
+  } else if (st.staging === "outdated") {
+    pills.push(`<span class="publish-pill is-outdated" title="Backend is newer than staging copy">Staging ↻</span>`);
+  }
+  if (st.live === "up_to_date") {
+    pills.push(`<span class="publish-pill is-up-to-date" title="Live on main and up to date">Live ✓</span>`);
+  } else if (st.live === "outdated") {
+    pills.push(`<span class="publish-pill is-outdated" title="Backend is newer than live copy">Live ↻</span>`);
+  }
+  if (pills.length === 0) {
+    return `<span class="publish-pill is-not-published">Not published</span>`;
+  }
+  return `<div class="publish-pills-row">${pills.join("")}</div>`;
+}
+
+function getPublishSortKey(caseId) {
+  const st = state.publishStatus.cases?.[String(caseId)];
+  if (!st) return "0-none";
+  if (st.live === "up_to_date") return "4-live-ok";
+  if (st.live === "outdated") return "3-live-outdated";
+  if (st.staging === "up_to_date") return "2-staging-ok";
+  if (st.staging === "outdated") return "1-staging-outdated";
+  return "0-none";
+}
+
+function updateStagingBuildHeaderUI() {
+  const badge = document.getElementById("stagingBuildStatusBadge");
+  const rebuildBtn = document.getElementById("rebuildStagingBtn");
+  if (!badge) return;
+
+  if (!state.publishStatus.loaded || !state.publishStatus.configured) {
+    badge.classList.add("hidden");
+    rebuildBtn?.classList.remove("is-pending");
+    return;
+  }
+
+  badge.classList.remove("hidden", "is-pending", "is-ok", "is-running", "is-failed");
+  const run = state.publishStatus.latestBuild;
+  if (state.publishStatus.pendingRebuild) {
+    badge.classList.add("is-pending");
+    badge.textContent = "Staging rebuild needed";
+    rebuildBtn?.classList.add("is-pending");
+  } else if (run?.status === "in_progress" || run?.status === "queued") {
+    badge.classList.add("is-running");
+    badge.textContent = `Staging build: ${run.status.replace("_", " ")}`;
+    rebuildBtn?.classList.remove("is-pending");
+  } else if (run?.conclusion === "success") {
+    badge.classList.add("is-ok");
+    badge.textContent = `Staging built ${formatRelativeTime(run.updatedAt || run.createdAt)}`;
+    rebuildBtn?.classList.remove("is-pending");
+  } else if (run?.conclusion && run.conclusion !== "success") {
+    badge.classList.add("is-failed");
+    badge.textContent = `Staging build: ${run.conclusion}`;
+    rebuildBtn?.classList.remove("is-pending");
+  } else {
+    badge.classList.add("hidden");
+    rebuildBtn?.classList.remove("is-pending");
+  }
+}
+
+async function loadPublishStatus({ silent = false } = {}) {
+  if (state.publishStatus.loading) return;
+  state.publishStatus.loading = true;
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders();
+    const res = await fetch("/api/admin/publish/status", { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    state.publishStatus = {
+      ...state.publishStatus,
+      loaded: true,
+      loading: false,
+      configured: Boolean(data.configured),
+      error: data.error || null,
+      repo: data.repo || state.publishStatus.repo,
+      liveSiteUrl: data.liveSiteUrl || state.publishStatus.liveSiteUrl,
+      latestBuild: data.latestBuild || null,
+      pendingRebuild: Boolean(data.pendingRebuild),
+      cases: data.cases || {},
+      counts: data.counts || {},
+    };
+  } catch (err) {
+    state.publishStatus.loaded = true;
+    state.publishStatus.loading = false;
+    state.publishStatus.error = err.message;
+    if (!silent) showToast(`Publish status error: ${err.message}`, "error");
+  } finally {
+    updateStagingBuildHeaderUI();
+    renderCasesTable();
+    if (caseModalState.id) renderCaseModalPublishSection(caseModalState.id);
+  }
+}
+
+async function publishCaseToStaging(caseId, { statusEl = null, btnEl = null } = {}) {
+  if (!caseId) return;
+  const origText = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Publishing...";
+  }
+  if (statusEl) {
+    statusEl.classList.add("hidden");
+    statusEl.classList.remove("is-error");
+  }
+
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch("/api/admin/publish/staging", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ caseId: Number(caseId) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    await loadPublishStatus({ silent: true });
+    if (statusEl) {
+      const sha = String(data.commitSha || "").slice(0, 7);
+      const cdnInfo = data.cdnStats?.copied ? `, ${data.cdnStats.copied} media copied to CDN` : "";
+      statusEl.innerHTML = `Published to staging (<a href="${escapeHtml(data.commitUrl || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(sha)}</a> · ${Number(data.filesWritten || 0)} files${escapeHtml(cdnInfo)}). Click "Rebuild Staging Site" when ready.`;
+      statusEl.classList.remove("hidden", "is-error");
+    }
+    showToast(`Published case #${caseId} to staging.`, "success");
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Publish failed: ${err.message}`;
+      statusEl.classList.add("is-error");
+      statusEl.classList.remove("hidden");
+    } else {
+      showToast(`Publish failed: ${err.message}`, "error");
+    }
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText || "Publish to Staging";
+    }
+  }
+}
+
+async function triggerStagingRebuildFromUI({ statusEl = null, btnEl = null } = {}) {
+  const origText = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Triggering...";
+  }
+  try {
+    const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch("/api/admin/publish/rebuild-staging", {
+      method: "POST",
+      headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    if (statusEl) {
+      statusEl.innerHTML = `Staging rebuild triggered (<a href="${escapeHtml(data.actionsUrl || "#")}" target="_blank" rel="noopener noreferrer">View GitHub Action</a>).`;
+      statusEl.classList.remove("hidden", "is-error");
+    }
+    showToast("Triggered staging site rebuild.", "success");
+    setTimeout(() => loadPublishStatus({ silent: true }), 1500);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Rebuild failed: ${err.message}`;
+      statusEl.classList.add("is-error");
+      statusEl.classList.remove("hidden");
+    } else {
+      showToast(`Rebuild failed: ${err.message}`, "error");
+    }
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText || "Rebuild Staging Site";
+    }
+  }
+}
+
+function renderCaseModalPublishSection(caseId) {
+  const pillsEl = document.getElementById("editCasePublishStatePills");
+  const metaEl = document.getElementById("editCasePublishMeta");
+  const pubBtn = document.getElementById("editCasePublishStagingBtn");
+  if (!pillsEl || !metaEl) return;
+
+  pillsEl.innerHTML = formatPublishPillsHtml(caseId);
+
+  const summary = state.cases.find((c) => Number(c.id) === Number(caseId));
+  const blockedReason =
+    summary?.curationDecision === "Do not include"
+      ? "Cannot publish: marked 'Do not include'."
+      : summary?.workflowStatus === "Rejected" || summary?.workflowStatus === "Duplicate"
+      ? `Cannot publish: status is '${summary.workflowStatus}'.`
+      : null;
+
+  const st = state.publishStatus.cases?.[String(caseId)];
+  const parts = [];
+  if (!state.publishStatus.configured && state.publishStatus.loaded) {
+    parts.push(`<span>${escapeHtml(state.publishStatus.error || "GitHub publish token not configured.")}</span>`);
+  } else if (st) {
+    if (st.stagingPublishedAt) {
+      parts.push(`<span>Staging: ${escapeHtml(formatFullDateTime(st.stagingPublishedAt))}</span>`);
+    }
+    if (st.liveSlug) {
+      const liveUrl = `${state.publishStatus.liveSiteUrl}/cases/${encodeURIComponent(st.liveSlug)}.html`;
+      parts.push(`<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer">View live page &#8599;</a>`);
+    }
+  }
+  if (blockedReason) parts.push(`<span>${escapeHtml(blockedReason)}</span>`);
+  metaEl.innerHTML = parts.join("");
+
+  if (pubBtn) {
+    pubBtn.disabled = Boolean(blockedReason || (state.publishStatus.loaded && !state.publishStatus.configured));
+  }
 }
 
 function renderCasesTable() {
@@ -2028,7 +2277,8 @@ function renderCasesTable() {
     state.casesStatusFilter !== "all" ||
     state.casesAssigneeFilter !== "all" ||
     state.casesCurationFilter !== "all" ||
-    state.casesTasksFilter !== "all";
+    state.casesTasksFilter !== "all" ||
+    state.casesPublishFilter !== "all";
 
   if (statsBadge) {
     if (state.isLoading && total === 0) statsBadge.textContent = "Loading cases...";
@@ -2038,7 +2288,7 @@ function renderCasesTable() {
   resetBtn?.classList.toggle("hidden", !isFiltered);
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="table-empty-cell">${
+    tbody.innerHTML = `<tr><td colspan="11" class="table-empty-cell">${
       total === 0 ? "No cases found." : "No cases match the current filters."
     }</td></tr>`;
     return;
@@ -2122,6 +2372,9 @@ function renderCasesTable() {
           <td class="col-counts" data-value="${totalContent}">
             <span class="table-counts-badge" title="${pCount} participants, ${rCount} resources, ${mCount} messages">${pCount}P · ${rCount}R · ${mCount}M</span>
           </td>
+          <td class="col-publish" data-value="${escapeHtml(getPublishSortKey(c.id))}">
+            ${formatPublishPillsHtml(c.id)}
+          </td>
           <td class="col-updated" data-value="${updatedMs}">
             ${formatUpdatedCellHtml(updatedIso, c.updatedByName)}
           </td>
@@ -2145,6 +2398,7 @@ function initCasesTableEvents() {
   const assigneeSelect = document.getElementById("casesAssigneeFilter");
   const curationSelect = document.getElementById("casesCurationFilter");
   const tasksFilterSelect = document.getElementById("casesTasksFilter");
+  const publishFilterSelect = document.getElementById("casesPublishFilter");
   const resetBtn = document.getElementById("casesResetFiltersBtn");
   const tbody = document.getElementById("casesTableBody");
 
@@ -2176,12 +2430,17 @@ function initCasesTableEvents() {
     state.casesTasksFilter = e.target.value;
     renderCasesTable();
   });
+  publishFilterSelect?.addEventListener("change", (e) => {
+    state.casesPublishFilter = e.target.value;
+    renderCasesTable();
+  });
   resetBtn?.addEventListener("click", () => {
     state.casesSearch = "";
     state.casesStatusFilter = "all";
     state.casesAssigneeFilter = "all";
     state.casesCurationFilter = "all";
     state.casesTasksFilter = "all";
+    state.casesPublishFilter = "all";
     state.casesContextFilter = null;
     if (searchInput) searchInput.value = "";
     clearBtn?.classList.add("hidden");
@@ -2189,13 +2448,18 @@ function initCasesTableEvents() {
     if (assigneeSelect) assigneeSelect.value = "all";
     if (curationSelect) curationSelect.value = "all";
     if (tasksFilterSelect) tasksFilterSelect.value = "all";
+    if (publishFilterSelect) publishFilterSelect.value = "all";
     renderCasesTable();
   });
 
+  document.getElementById("rebuildStagingBtn")?.addEventListener("click", (e) => {
+    triggerStagingRebuildFromUI({ btnEl: e.currentTarget });
+  });
   document.getElementById("casesExportCsvBtn")?.addEventListener("click", () => downloadExport("csv"));
   document.getElementById("casesExportJsonBtn")?.addEventListener("click", () => downloadExport("json"));
   document.getElementById("casesRefreshBtn")?.addEventListener("click", () => {
     fetchAndRenderKanbanData();
+    loadPublishStatus({ silent: true });
     showToast("Refreshed case data.", "info");
   });
 
@@ -2973,6 +3237,11 @@ async function openCaseEditModal(caseId) {
   if (logLatest) logLatest.textContent = "";
 
   populateCaseModalControls(summary);
+  renderCaseModalPublishSection(summary.id);
+  document.getElementById("editCasePublishStatus")?.classList.add("hidden");
+  if (!state.publishStatus.loaded && !state.publishStatus.loading) {
+    loadPublishStatus({ silent: true });
+  }
   loadCaseModalTasks(summary.id, token);
   dialogControllers.case?.open();
 
@@ -3129,6 +3398,21 @@ function initCaseEditModal() {
     } catch {
       showToast("Could not copy automatically — please copy from the box.", "error");
     }
+  });
+
+  document.getElementById("editCasePublishStagingBtn")?.addEventListener("click", (e) => {
+    if (!caseModalState.id) return;
+    publishCaseToStaging(caseModalState.id, {
+      btnEl: e.currentTarget,
+      statusEl: document.getElementById("editCasePublishStatus"),
+    });
+  });
+
+  document.getElementById("editCaseRebuildStagingBtn")?.addEventListener("click", (e) => {
+    triggerStagingRebuildFromUI({
+      btnEl: e.currentTarget,
+      statusEl: document.getElementById("editCasePublishStatus"),
+    });
   });
 
   const regenBtn = document.getElementById("editCaseRegenerateKeyBtn");

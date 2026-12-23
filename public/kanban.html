@@ -377,10 +377,24 @@
                 <option value="none">No Open Tasks</option>
               </select>
             </div>
+
+            <div class="toolbar-control-item">
+              <label for="casesPublishFilter">Published:</label>
+              <select id="casesPublishFilter" class="kanban-select">
+                <option value="all">All States</option>
+                <option value="not_published">Not Published</option>
+                <option value="staging_outdated">Staging: Outdated</option>
+                <option value="staging_up_to_date">Staging: Up to date</option>
+                <option value="live_up_to_date">Live: Up to date</option>
+                <option value="live_outdated">Live: Outdated</option>
+              </select>
+            </div>
           </div>
 
           <div class="toolbar-actions-group">
             <span id="casesTableStatsBadge" class="kanban-stats-pill" aria-live="polite">Loading cases...</span>
+            <span id="stagingBuildStatusBadge" class="publish-build-pill hidden" aria-live="polite"></span>
+            <button type="button" id="rebuildStagingBtn" class="btn-toolbar-secondary btn-rebuild-staging">Rebuild Staging Site</button>
             <button type="button" id="casesResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
             <button type="button" id="casesExportCsvBtn" class="btn-toolbar-secondary">Export CSV</button>
             <button type="button" id="casesExportJsonBtn" class="btn-toolbar-secondary">Export JSON</button>
@@ -419,6 +433,9 @@
                   <th scope="col" data-type="number" class="col-counts">
                     <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Content</button>
                   </th>
+                  <th scope="col" data-type="text" class="col-publish">
+                    <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Published</button>
+                  </th>
                   <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
                     <button type="button" aria-description="Sortable" commandfor="casesTable" command="--sort">Updated</button>
                   </th>
@@ -426,7 +443,7 @@
                 </tr>
               </thead>
               <tbody id="casesTableBody">
-                <tr><td colspan="10" class="table-empty-cell">Loading cases...</td></tr>
+                <tr><td colspan="11" class="table-empty-cell">Loading cases...</td></tr>
               </tbody>
             </table>
           </div>
@@ -964,6 +981,21 @@
             </div>
             <textarea id="editCaseJournal" name="researchJournalNotes" class="table-inline-input dialog-textarea" rows="5" placeholder="Internal research notes and update log..."></textarea>
           </div>
+
+          <section id="editCasePublishSection" class="dialog-subpanel publish-panel" aria-label="Website publication">
+            <div class="publish-panel-header">
+              <strong>Website Publication</strong>
+              <span id="editCasePublishStatePills" class="publish-pills-row">
+                <span class="publish-pill is-unknown">Not checked</span>
+              </span>
+            </div>
+            <div id="editCasePublishMeta" class="publish-panel-meta"></div>
+            <div class="publish-panel-actions">
+              <button type="button" id="editCasePublishStagingBtn" class="btn-row-action btn-publish-primary">Publish to Staging</button>
+              <button type="button" id="editCaseRebuildStagingBtn" class="btn-row-action">Rebuild Staging Site</button>
+            </div>
+            <p id="editCasePublishStatus" class="publish-status-msg hidden" role="status"></p>
+          </section>
 
           <div id="editCaseEditLinkRow" class="dialog-field hidden">
             <label for="editCaseSubmitterLink">Submitter Edit Link</label>

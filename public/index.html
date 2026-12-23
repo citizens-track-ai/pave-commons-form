@@ -870,6 +870,25 @@
                   </div>
                 </details>
               </div>
+
+              <div class="form-group workflow-publish-group" id="workflowPublishSection">
+                <div class="workflow-publish-header">
+                  <label>Website Publication</label>
+                  <span id="workflowPublishBadges" class="publish-pills-row">
+                    <span class="publish-pill is-unknown">Not checked</span>
+                  </span>
+                </div>
+                <p class="section-desc" style="margin-top: 0; margin-bottom: 0.5rem; font-size: 0.86rem; color: #475569;">
+                  Publish this case (and its linked organisations, locations, participants, resources, and messages) to the staging branch of the public website. Trigger a staging rebuild once you have finished publishing changes.
+                </p>
+                <div id="workflowPublishMeta" class="publish-panel-meta"></div>
+                <div class="workflow-publish-actions">
+                  <button type="button" id="workflowPublishStagingBtn" class="btn-publish-primary" disabled>Publish to Staging</button>
+                  <button type="button" id="workflowRebuildStagingBtn" class="btn-secondary">Rebuild Staging Site</button>
+                  <button type="button" id="workflowRefreshPublishBtn" class="btn-secondary">Refresh Status</button>
+                </div>
+                <p id="workflowPublishStatus" class="publish-status-msg hidden" role="status"></p>
+              </div>
             </fieldset>
 
             <div class="stage-actions">

@@ -53,6 +53,15 @@ import {
   listEditKeyEvents,
   regenerateCaseEditKey,
 } from "../src/db/editKeys.js";
+import {
+  sha256Hex16,
+  slugify,
+  rawSlugify,
+  getCasePermalinkId,
+  deriveCaseDescription,
+  computeCasePublishStatus,
+  buildCasePublishBundle,
+} from "../src/publish/jekyllSerializer.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -632,6 +641,137 @@ async function runRepositoryTests() {
   assert.ok(!keyRev.changes_json.includes(oldKey), "Old plaintext editKey must never be stored in case_revisions");
   assert.ok(!keyRev.changes_json.includes(regenRes.editKey), "New plaintext editKey must never be stored in case_revisions");
   console.log("✓ editKey rotation, 4-char fingerprint audit log & no-plaintext-leak checks passed.");
+
+  // --- Jekyll Publish Bundle, CDN Sync & Status Tests (Issue #4) ---
+  assert.equal(slugify("Café & AI: Citizens' Jury!"), "cafe-ai-citizens-jury");
+  assert.equal(rawSlugify("AI: Citizens' Jury"), "ai-citizens-jury");
+  assert.equal((await sha256Hex16("recABC123")).length, 16);
+  assert.equal(await getCasePermalinkId({ id: 42, airtable_id: "recABC123" }), await sha256Hex16("recABC123"));
+  assert.equal(await getCasePermalinkId({ id: 42, airtable_id: null }), await sha256Hex16("nc_42"));
+  assert.ok(deriveCaseDescription({ project_title: "Test Jury", subject_matter: "Public **AI** consultation." }).includes("Public AI consultation."));
+
+  // Status checks (version-tracked + git-seeded)
+  assert.equal(computeCasePublishStatus({ version: 2, updated_at: "2026-12-23T12:00:00Z" }, null, null).staging, "not_published");
+  assert.equal(computeCasePublishStatus({ version: 2, updated_at: "2026-12-23T12:00:00Z" }, { caseVersion: 2 }, null).staging, "up_to_date");
+  assert.equal(computeCasePublishStatus({ version: 3, updated_at: "2026-12-23T12:00:00Z" }, { caseVersion: 2 }, null).staging, "outdated");
+  assert.equal(computeCasePublishStatus({ version: 5, updated_at: "2026-12-20T00:00:00Z" }, { caseVersion: null, updatedAt: "2026-12-21T00:00:00Z" }, null).staging, "up_to_date");
+  assert.equal(computeCasePublishStatus({ version: 5, updated_at: "2026-12-22T00:00:00Z" }, { caseVersion: null, updatedAt: "2026-12-21T00:00:00Z" }, null).staging, "outdated");
+
+  // Seed linked publish case + private fields + shared org + blocked cases
+  const privEmail = "secret-submitter@example.invalid";
+  const privJournal = "INTERNAL_JOURNAL_SECRET_XYZ";
+  const privOutreach = "private-outreach@example.invalid";
+  const privSignOff = "INTERNAL_SIGNOFF_SECRET_ABC";
+  db.raw.prepare(`
+    INSERT INTO cases (id, edit_key, version, project_title, subject_matter, submitter_name, submitter_email,
+      research_journal_notes, outreach_email, case_sign_off_log, workflow_status, curation_decision,
+      airtable_id, photos_and_images, updated_at)
+    VALUES
+      (950, 'pubsecretkey9501', 2, 'Bristol AI Assembly', 'Public oversight of AI', 'Ada Lovelace', ?,
+       ?, ?, ?, 'Completed', 'Full Case', 'recBristol950',
+       ?, '2026-12-23T10:00:00Z'),
+      (951, 'pubsecretkey9512', 1, 'Other Published Case', 'Shared org test', 'Grace', 'g@example.invalid',
+       NULL, NULL, NULL, 'Draft', 'Mapping Entry', NULL, '[]', '2026-12-23T10:00:00Z'),
+      (952, 'pubsecretkey9523', 1, 'Unpublished Draft Case', 'Must not leak', 'Alan', 'a@example.invalid',
+       NULL, NULL, NULL, 'Draft', 'Mapping Entry', NULL, '[]', '2026-12-23T10:00:00Z'),
+      (953, 'pubsecretkey9534', 1, 'Excluded Case', 'Do not publish', 'Test', 't@example.invalid',
+       NULL, NULL, NULL, 'Completed', 'Do not include', NULL, '[]', '2026-12-23T10:00:00Z')
+  `).run(
+    privEmail,
+    privJournal,
+    privOutreach,
+    privSignOff,
+    JSON.stringify([
+      { id: "attNew1", key: "photo/new1.jpg", url: "/api/files/photo/new1.jpg", title: "new1.jpg", mimetype: "image/jpeg", size: 1234 },
+      { id: "attOld1", key: "photo/old1.png", url: "/api/files/photo/old1.png", title: "old1.png", mimetype: "image/png", size: 567 },
+    ])
+  );
+  db.raw.exec(`
+    INSERT INTO organisations (id, name, website_address, organisation_type) VALUES (950, 'Shared Civic Lab', 'https://civic.example.org', '["Non-profit"]');
+    INSERT INTO case_organisations (case_id, organisation_id, role) VALUES (950, 950, 'lead'), (951, 950, 'involved'), (952, 950, 'lead');
+    INSERT INTO locations (id, name, latitude, longitude, country_code) VALUES (950, 'Bath, UK', 51.3758, -2.3599, 'GB');
+    INSERT INTO case_locations (case_id, location_id) VALUES (950, 950);
+    INSERT INTO participants (id, group_description, participant_count, engagement_methods) VALUES (950, 'Local Residents', 40, '["Deliberation"]');
+    INSERT INTO case_participants (case_id, participant_id, sort_order) VALUES (950, 950, 0);
+    INSERT INTO participant_locations (participant_id, location_id) VALUES (950, 950);
+    INSERT INTO resources (id, title, url, resource_type, featured_resource) VALUES (950, 'Assembly Report', 'https://civic.example.org/report', 'Project report', 1);
+    INSERT INTO case_resources (case_id, resource_id, sort_order) VALUES (950, 950, 0);
+    INSERT INTO messages (id, title, message, type) VALUES (950, 'Rec 1', 'Publish AI audit reports annually.', 'Recommendation');
+    INSERT INTO case_messages (case_id, message_id, sort_order) VALUES (950, 950, 0);
+  `);
+
+  // Blocked case check
+  const blockedRes = await buildCasePublishBundle(db, 953);
+  assert.equal(blockedRes.status, 400);
+  const rejRes = await buildCasePublishBundle(db, 902);
+  assert.equal(rejRes.status, 400);
+
+  // Mock R2 buckets
+  const perm950 = await sha256Hex16("recBristol950");
+  const uploadsStore = new Map([
+    ["photo/new1.jpg", { body: new Uint8Array([1, 2, 3]), httpMetadata: { contentType: "image/jpeg" } }],
+    ["photo/old1.png", { body: new Uint8Array([4, 5, 6]), httpMetadata: { contentType: "image/png" } }],
+  ]);
+  const cdnStore = new Map([
+    [`attachments/${perm950}_photos-and-images_attOld1.png`, { body: new Uint8Array([4, 5, 6]) }],
+  ]);
+  const mockUploads = {
+    async get(key) { return uploadsStore.get(key) || null; },
+  };
+  const mockCdn = {
+    async head(key) { return cdnStore.has(key) ? { key } : null; },
+    async put(key, body, opts) { cdnStore.set(key, { body, opts }); },
+  };
+
+  const bundle = await buildCasePublishBundle(db, 950, {
+    stagingManifest: {
+      schemaVersion: 1,
+      cases: {
+        "950": { slug: "old-bristol-slug", linkedFiles: ["_messages/stale-removed-msg.md"] },
+        "951": { slug: "other-published-case", linkedFiles: [] },
+      },
+    },
+    cdnOrigin: "https://cdn.pavecasebook.org",
+    uploadsBucket: mockUploads,
+    cdnBucket: mockCdn,
+    actorName: "Test Editor",
+  });
+
+  assert.equal(bundle.slug, "bristol-ai-assembly");
+  assert.equal(bundle.permId, perm950);
+  assert.equal(bundle.cdnStats.copied, 1, "Should copy missing photo to CDN bucket");
+  assert.equal(bundle.cdnStats.cached, 1, "Should skip already-cached CDN photo");
+  assert.ok(cdnStore.has(`attachments/${perm950}_photos-and-images_attNew1.jpg`));
+
+  const fileMap = new Map(bundle.files.map((f) => [f.path, f.content]));
+  assert.ok(fileMap.has("_cases/bristol-ai-assembly.md"));
+  assert.ok(fileMap.has("_organisations/shared-civic-lab.md"));
+  assert.ok(fileMap.has("_locations/bath-uk.md"));
+  assert.ok(fileMap.has("_participants/bristol-ai-assembly-local-residents.md"));
+  assert.ok(fileMap.has("_resources/assembly-report.md"));
+  assert.ok(fileMap.has("_messages/publish-ai-audit-reports-annually.md"));
+  assert.ok(fileMap.has("_data/publish_manifest.json"));
+
+  assert.ok(bundle.deletions.includes("_cases/old-bristol-slug.md"), "Old case slug must be deleted");
+  assert.ok(bundle.deletions.includes("_messages/stale-removed-msg.md"), "Removed linked file must be deleted");
+
+  const caseMd = fileMap.get("_cases/bristol-ai-assembly.md");
+  assert.ok(caseMd.includes(`https://cdn.pavecasebook.org/attachments/${perm950}_photos-and-images_attNew1.jpg`));
+  assert.ok(caseMd.includes(`/c/${perm950}/`));
+
+  const orgMd = fileMap.get("_organisations/shared-civic-lab.md");
+  assert.ok(orgMd.includes("bristol-ai-assembly"), "Shared org must link current case");
+  assert.ok(orgMd.includes("other-published-case"), "Shared org must keep link to published case 951");
+  assert.ok(!orgMd.includes("unpublished-draft-case"), "Shared org must NOT leak unpublished draft 952");
+
+  // Privacy guard across ALL emitted markdown files
+  for (const f of bundle.files) {
+    if (!f.path.endsWith(".md")) continue;
+    for (const secretVal of ["pubsecretkey9501", privEmail, privJournal, privOutreach, privSignOff]) {
+      assert.ok(!f.content.includes(secretVal), `Private value leaked into ${f.path}`);
+    }
+  }
+  console.log("✓ Jekyll publish bundle, CDN sync, reverse links, deletions & privacy guards passed.");
 }
 
 const DB_NAME = "pave-casebook-db";
