@@ -40,6 +40,7 @@ const state = {
   assignableUsers: [],       // Array of { id, email, displayName }
   comments: [],
   revisions: [],
+  editKeyEvents: [],
   activityWarning: null,
   activeDrawerTab: "comments",
   lastSavedCaseFields: null,
@@ -1517,6 +1518,7 @@ async function checkEditMode() {
     state.geographicScope = Array.isArray(c.geographicScope) ? c.geographicScope : [];
     state.comments = Array.isArray(c.comments) ? c.comments : [];
     state.revisions = Array.isArray(c.revisions) ? c.revisions : [];
+    state.editKeyEvents = Array.isArray(c.editKeyEvents) ? c.editKeyEvents : [];
     state.activityWarning = c.activityWarning || null;
 
     // Show form
@@ -1614,6 +1616,7 @@ async function checkEditMode() {
       const signOffInput = document.getElementById("caseSignOffLog");
       if (signOffInput) signOffInput.value = c.caseSignOffLog || "";
       updateWorkflowEditLinkUI(c.id, c.editKey || state.editKey);
+      renderWorkflowEditKeyLog();
       if (state.staffCanEdit && workflowRow) {
         workflowRow.classList.remove("hidden");
         if (workflowSelect) workflowSelect.value = c.workflowStatus || "Submission";
@@ -4291,15 +4294,76 @@ async function refreshRevisionDrawerAfterTaskChange() {
     if (actData) {
       state.comments = actData.comments || state.comments;
       state.revisions = actData.revisions || state.revisions;
+      state.editKeyEvents = actData.editKeyEvents || state.editKeyEvents;
       state.activityWarning = actData.permissionWarning || null;
       renderDrawerContents();
+      renderWorkflowEditKeyLog();
     }
   } catch (_) {}
+}
+
+function formatEditKeyEventLabel(eventType) {
+  if (eventType === "viewed") return "Opened";
+  if (eventType === "saved") return "Saved";
+  if (eventType === "regenerated") return "Regenerated";
+  if (eventType === "signed_off") return "Signed off";
+  return eventType || "Event";
+}
+
+function getEditKeyEventBadgeClass(eventType) {
+  if (eventType === "viewed") return "is-viewed";
+  if (eventType === "saved") return "is-saved";
+  if (eventType === "regenerated") return "is-regenerated";
+  if (eventType === "signed_off") return "is-signed-off";
+  return "";
+}
+
+function renderWorkflowEditKeyLog() {
+  const countEl = document.getElementById("workflowEditKeyLogCount");
+  const latestEl = document.getElementById("workflowEditKeyLogLatest");
+  const listEl = document.getElementById("workflowEditKeyLogList");
+  if (!listEl) return;
+
+  const events = Array.isArray(state.editKeyEvents) ? state.editKeyEvents : [];
+  if (countEl) countEl.textContent = String(events.length);
+
+  if (events.length === 0) {
+    if (latestEl) latestEl.textContent = "";
+    listEl.innerHTML = `<p class="empty-note">No edit link activity recorded yet.</p>`;
+    return;
+  }
+
+  const latest = events[0];
+  if (latestEl) {
+    latestEl.textContent = ` · Last: ${formatEditKeyEventLabel(latest.eventType)} ${formatTimestamp(latest.createdAt)}`;
+  }
+
+  listEl.innerHTML = events
+    .map((ev) => {
+      const label = formatEditKeyEventLabel(ev.eventType);
+      const badgeCls = getEditKeyEventBadgeClass(ev.eventType);
+      const fpHtml = ev.keyFingerprint
+        ? `<span class="edit-key-fingerprint">&bull;&bull;&bull;&bull;${escapeHtml(ev.keyFingerprint)}</span>`
+        : "";
+      const actorText = ev.actorName || (ev.eventType === "viewed" || ev.eventType === "saved" ? "Submitter" : "Staff");
+      return `
+        <div class="edit-key-log-item">
+          <div class="edit-key-log-item-main">
+            <span class="edit-key-event-badge ${badgeCls}">${escapeHtml(label)}</span>
+            ${fpHtml}
+            <span class="edit-key-log-actor">${escapeHtml(actorText)}</span>
+          </div>
+          <span class="edit-key-log-time">${escapeHtml(formatTimestamp(ev.createdAt))}</span>
+        </div>
+      `;
+    })
+    .join("");
 }
 
 function updateWorkflowEditLinkUI(caseId, editKey) {
   const input = document.getElementById("workflowEditUrlField");
   const copyBtn = document.getElementById("workflowCopyEditLinkBtn");
+  const regenBtn = document.getElementById("workflowRegenerateEditKeyBtn");
   if (!input) return;
 
   const effectiveId = caseId || state.caseId;
@@ -4313,33 +4377,107 @@ function updateWorkflowEditLinkUI(caseId, editKey) {
     input.placeholder = "Edit link will be available once the case is loaded or saved...";
     if (copyBtn) copyBtn.disabled = true;
   }
+  if (regenBtn) {
+    regenBtn.disabled = !(effectiveId && state.staffCanEdit);
+  }
 }
 
 function initWorkflowEditLinkControls() {
   const copyBtn = document.getElementById("workflowCopyEditLinkBtn");
   const input = document.getElementById("workflowEditUrlField");
-  if (!copyBtn || !input) return;
+  const regenBtn = document.getElementById("workflowRegenerateEditKeyBtn");
+  const confirmBox = document.getElementById("workflowRegenerateConfirmBox");
+  const confirmBtn = document.getElementById("workflowRegenerateConfirmBtn");
+  const cancelBtn = document.getElementById("workflowRegenerateCancelBtn");
+  const statusEl = document.getElementById("workflowEditKeyStatus");
 
-  copyBtn.addEventListener("click", async () => {
-    const url = input.value;
-    if (!url) return;
+  if (copyBtn && input) {
+    copyBtn.addEventListener("click", async () => {
+      const url = input.value;
+      if (!url) return;
+      try {
+        input.select();
+        await navigator.clipboard.writeText(url);
+        copyBtn.textContent = "✓ Copied!";
+        copyBtn.classList.add("copied");
+        setTimeout(() => {
+          copyBtn.textContent = "Copy Link";
+          copyBtn.classList.remove("copied");
+        }, 3000);
+      } catch (_) {
+        input.focus();
+        input.select();
+        document.execCommand("copy");
+        copyBtn.textContent = "✓ Copied!";
+        setTimeout(() => {
+          copyBtn.textContent = "Copy Link";
+        }, 3000);
+      }
+    });
+  }
+
+  regenBtn?.addEventListener("click", () => {
+    if (!state.caseId || !state.staffCanEdit) return;
+    if (statusEl) statusEl.classList.add("hidden");
+    confirmBox?.classList.remove("hidden");
+  });
+
+  cancelBtn?.addEventListener("click", () => {
+    confirmBox?.classList.add("hidden");
+  });
+
+  confirmBtn?.addEventListener("click", async () => {
+    if (!state.caseId || !state.staffCanEdit) return;
+    confirmBtn.disabled = true;
+    const origText = confirmBtn.textContent;
+    confirmBtn.textContent = "Regenerating...";
+    if (statusEl) {
+      statusEl.classList.add("hidden");
+      statusEl.classList.remove("is-error");
+    }
+
     try {
-      input.select();
-      await navigator.clipboard.writeText(url);
-      copyBtn.textContent = "✓ Copied!";
-      copyBtn.classList.add("copied");
-      setTimeout(() => {
-        copyBtn.textContent = "Copy Link";
-        copyBtn.classList.remove("copied");
-      }, 3000);
-    } catch (_) {
-      input.focus();
-      input.select();
-      document.execCommand("copy");
-      copyBtn.textContent = "✓ Copied!";
-      setTimeout(() => {
-        copyBtn.textContent = "Copy Link";
-      }, 3000);
+      const res = await fetch("/api/case/regenerate-edit-key", {
+        method: "POST",
+        headers: await getStaffHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ caseId: state.caseId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+
+      state.editKey = data.editKey;
+      const hiddenKeyInput = document.getElementById("editKey");
+      if (hiddenKeyInput) hiddenKeyInput.value = data.editKey;
+      if (data.version !== undefined && data.version !== null) {
+        state.caseVersion = Number(data.version);
+      }
+      if (Array.isArray(data.editKeyEvents)) {
+        state.editKeyEvents = data.editKeyEvents;
+      }
+
+      updateWorkflowEditLinkUI(state.caseId, state.editKey);
+      renderWorkflowEditKeyLog();
+      confirmBox?.classList.add("hidden");
+      const logDetails = document.getElementById("workflowEditKeyLogDetails");
+      if (logDetails) logDetails.open = true;
+
+      if (statusEl) {
+        statusEl.textContent = `New edit link generated (key ••••${data.keyFingerprint || ""}). Previous links no longer work.`;
+        statusEl.classList.remove("is-error", "hidden");
+      }
+
+      refreshRevisionDrawerAfterTaskChange();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Failed to regenerate edit link: ${err.message}`;
+        statusEl.classList.add("is-error");
+        statusEl.classList.remove("hidden");
+      }
+    } finally {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = origText;
     }
   });
 }
@@ -5369,8 +5507,10 @@ async function saveEditChanges(options = {}) {
           if (actData) {
             state.comments = actData.comments || state.comments;
             state.revisions = actData.revisions || state.revisions;
+            state.editKeyEvents = actData.editKeyEvents || state.editKeyEvents;
             state.activityWarning = actData.permissionWarning || null;
             renderDrawerContents();
+            renderWorkflowEditKeyLog();
           }
         })
         .catch(() => {});

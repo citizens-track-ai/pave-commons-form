@@ -968,10 +968,26 @@
           <div id="editCaseEditLinkRow" class="dialog-field hidden">
             <label for="editCaseSubmitterLink">Submitter Edit Link</label>
             <div class="dialog-copy-row">
-              <input type="text" id="editCaseSubmitterLink" class="table-inline-input" readonly />
+              <input type="text" id="editCaseSubmitterLink" class="table-inline-input" readonly placeholder="No active edit link yet" />
               <button type="button" id="editCaseCopyLinkBtn" class="btn-row-action">Copy</button>
+              <button type="button" id="editCaseRegenerateKeyBtn" class="btn-row-action btn-row-warning">Regenerate</button>
+            </div>
+            <div id="editCaseRegenerateConfirmBar" class="edit-key-confirm-bar hidden" role="alert">
+              <span class="edit-key-confirm-text">Previous shared links will stop working immediately. Regenerate edit link?</span>
+              <div class="edit-key-confirm-actions">
+                <button type="button" id="editCaseRegenerateConfirmBtn" class="btn-confirm-danger">Regenerate Link</button>
+                <button type="button" id="editCaseRegenerateCancelBtn" class="btn-row-action">Cancel</button>
+              </div>
             </div>
             <small class="dialog-meta-note">Share this link with the submitter so they can edit their own entry without signing in.</small>
+            <details id="editCaseEditKeyLogDetails" class="edit-key-log-details">
+              <summary>
+                Edit link usage log (<span id="editCaseEditKeyLogCount">0</span>)<span id="editCaseEditKeyLogLatest" class="edit-key-log-latest"></span>
+              </summary>
+              <div id="editCaseEditKeyLogList" class="edit-key-log-list">
+                <p class="dialog-usage-empty">Loading edit link log...</p>
+              </div>
+            </details>
           </div>
         </div>
 
