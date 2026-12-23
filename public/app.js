@@ -5083,10 +5083,13 @@ async function saveEditChanges(options = {}) {
     if (scopesToSave.includes("resources")) state.deletedResourceIds = [];
     if (scopesToSave.includes("messages")) state.deletedMessageIds = [];
 
-    // Sync assigned NocoDB record IDs back into client state so subsequent saves update instead of duplicating
+    // Sync assigned DB record IDs back into client state so subsequent saves update instead of duplicating
+    let orgsSynced = false;
+    let participantsSynced = false;
     if (result.syncedData) {
       if (Array.isArray(result.syncedData.participants)) {
         state.participants = result.syncedData.participants;
+        participantsSynced = true;
       }
       if (Array.isArray(result.syncedData.resources)) {
         state.resources = result.syncedData.resources;
@@ -5104,13 +5107,26 @@ async function saveEditChanges(options = {}) {
       }
       if (Array.isArray(result.syncedData.leadOrganisations)) {
         state.leadOrganisations = result.syncedData.leadOrganisations;
+        orgsSynced = true;
       }
       if (Array.isArray(result.syncedData.fundingOrganisations)) {
         state.fundingOrganisations = result.syncedData.fundingOrganisations;
+        orgsSynced = true;
       }
       if (Array.isArray(result.syncedData.involvedOrganisations)) {
         state.involvedOrganisations = result.syncedData.involvedOrganisations;
+        orgsSynced = true;
       }
+    }
+
+    // Re-render tag pills and staff entity cards immediately with newly assigned DB IDs
+    if (orgsSynced) {
+      renderSelectedTags(document.getElementById("leadOrgsPicker_tags"), "leadOrganisations");
+      renderSelectedTags(document.getElementById("fundingOrgsPicker_tags"), "fundingOrganisations");
+      renderSelectedTags(document.getElementById("involvedOrgsPicker_tags"), "involvedOrganisations");
+    }
+    if (participantsSynced) {
+      renderParticipantsList();
     }
 
     captureSavedSnapshots(scopesToSave);
@@ -5144,9 +5160,6 @@ async function saveEditChanges(options = {}) {
             state.revisions = actData.revisions || state.revisions;
             state.activityWarning = actData.permissionWarning || null;
             renderDrawerContents();
-      renderStaffOrganisationsTable();
-      renderStaffLocationsList();
-      renderMethodImageUI();
           }
         })
         .catch(() => {});

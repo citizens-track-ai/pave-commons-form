@@ -37,6 +37,7 @@ NOTIFICATIONS_ENABLED = "true"
 
 # Production custom domains (enable on cutover deploy or via `wrangler deploy --env production`)
 [env.production]
+name = "pave-casebook-form"
 routes = [
   { pattern = "form.pavecasebook.org", custom_domain = true },
   { pattern = "pave.tools.citizens-track.org", custom_domain = true }

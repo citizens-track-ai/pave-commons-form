@@ -35,7 +35,7 @@ import {
   normalizeAttachmentsForStorage,
   parseJsonSafe,
 } from "../utils/sanitize.js";
-import { formatLocationRow, resolveLocations } from "./locations.js";
+import { formatLocationRow, resolveLocations, getLocationsByIds } from "./locations.js";
 import { getOrganisationsByIds, resolveOrganisations } from "./organisations.js";
 import { buildRevisionChanges, insertRevisionStatement } from "./activity.js";
 
@@ -881,6 +881,7 @@ export async function saveCase(
         partId = Number(res?.meta?.last_row_id);
       }
 
+      let syncedLocs = p.locations;
       if (partId) {
         participantUpsertIds.push({ id: partId, order: idx });
         if (Array.isArray(p.locations)) {
@@ -893,10 +894,16 @@ export async function saveCase(
                 .bind(partId, lid)
             ),
           ]);
+          const hydratedLocsMap = locIds.length > 0 ? await getLocationsByIds(db, locIds) : new Map();
+          syncedLocs = locIds.map((lid) => hydratedLocsMap.get(Number(lid))).filter(Boolean);
         }
       }
 
-      syncedParticipants.push({ ...p, id: partId || p.id || null });
+      syncedParticipants.push({
+        ...p,
+        id: partId || p.id || null,
+        ...(Array.isArray(p.locations) ? { locations: syncedLocs } : {}),
+      });
     }
   }
 
@@ -1249,6 +1256,18 @@ export async function saveCase(
     }
   }
 
+  let hydratedLeadOrgs = null;
+  let hydratedFundingOrgs = null;
+  let hydratedInvolvedOrgs = null;
+  if (shouldSyncOrgs) {
+    const allOrgIds = [...(leadOrgIds || []), ...(fundingOrgIds || []), ...(involvedOrgIds || [])];
+    const hydratedOrgsMap = allOrgIds.length > 0 ? await getOrganisationsByIds(db, allOrgIds) : new Map();
+    const mapSyncedOrgs = (ids) => (ids || []).map((id) => hydratedOrgsMap.get(Number(id))).filter(Boolean);
+    hydratedLeadOrgs = mapSyncedOrgs(leadOrgIds);
+    hydratedFundingOrgs = mapSyncedOrgs(fundingOrgIds);
+    hydratedInvolvedOrgs = mapSyncedOrgs(involvedOrgIds);
+  }
+
   return {
     success: true,
     caseId: finalCaseId,
@@ -1260,9 +1279,9 @@ export async function saveCase(
     syncedData: {
       ...(shouldSyncOrgs
         ? {
-            leadOrganisations: clampArray(payload.leadOrganisations, MAX_ORGS_PER_FIELD),
-            fundingOrganisations: clampArray(payload.fundingOrganisations, MAX_ORGS_PER_FIELD),
-            involvedOrganisations: clampArray(payload.involvedOrganisations, MAX_ORGS_PER_FIELD),
+            leadOrganisations: hydratedLeadOrgs,
+            fundingOrganisations: hydratedFundingOrgs,
+            involvedOrganisations: hydratedInvolvedOrgs,
           }
         : {}),
       ...(shouldSyncParticipants ? { participants: syncedParticipants } : {}),

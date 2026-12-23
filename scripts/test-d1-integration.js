@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { listKanbanCases } from "../src/db/cases.js";
+import { listKanbanCases, saveCase } from "../src/db/cases.js";
 import {
   listAllOrganisations,
   createOrganisation,
@@ -315,6 +315,51 @@ async function runRepositoryTests() {
   assert.equal(updPart.participant.engagementHours, 12.5);
   assert.equal(updPart.participant.locations.length, 1);
   console.log("✓ getOrganisationUsage, getLocationUsage, listAllParticipants & updateParticipant passed.");
+
+  // --- saveCase syncedData hydrates newly created orgs & participant locations with DB IDs ---
+  const saveRes = await saveCase(db, {
+    payload: {
+      caseId: 1,
+      expectedVersion: 1,
+      leadOrganisations: [{ name: "Brand New Test Org", isNew: true, website: "", locations: [] }],
+      fundingOrganisations: [],
+      involvedOrganisations: [],
+      participants: [
+        {
+          id: 1,
+          groupDescription: "Local Residents Panel",
+          locations: [{ name: "Bristol", isNew: true, latitude: 51.4545, longitude: -2.5879, countryCode: "GB" }],
+        },
+      ],
+    },
+    isEditMode: true,
+    existingRec: db.raw.prepare("SELECT * FROM cases WHERE id = 1").get(),
+    actorRole: "pave:editor",
+    staff: {
+      isAuthenticated: true,
+      canEdit: true,
+      isCurator: false,
+      user: { id: "user_optin", email: "optin@example.org", displayName: "Opt-In Editor" },
+    },
+    activeScopes: new Set(["organisations", "participants"]),
+  });
+  assert.equal(saveRes.success, true);
+  assert.equal(saveRes.syncedData.leadOrganisations.length, 1);
+  assert.ok(
+    Number(saveRes.syncedData.leadOrganisations[0].id) > 0,
+    "Newly created organisation must include assigned DB id in syncedData"
+  );
+  assert.equal(saveRes.syncedData.leadOrganisations[0].isNew, undefined);
+  assert.equal(saveRes.syncedData.leadOrganisations[0].name, "Brand New Test Org");
+  assert.equal(saveRes.syncedData.participants.length, 1);
+  assert.equal(saveRes.syncedData.participants[0].locations.length, 1);
+  assert.ok(
+    Number(saveRes.syncedData.participants[0].locations[0].id) > 0,
+    "Newly created participant location must include assigned DB id in syncedData"
+  );
+  assert.equal(saveRes.syncedData.participants[0].locations[0].isNew, undefined);
+  assert.equal(saveRes.syncedData.participants[0].locations[0].name, "Bristol");
+  console.log("✓ saveCase syncedData hydrates newly created orgs & participant locations passed.");
 }
 
 const DB_NAME = "pave-casebook-db";
