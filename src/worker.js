@@ -33,6 +33,7 @@ import {
   listAllOrganisations,
   createOrganisation,
   updateOrganisation,
+  deleteOrganisation,
   getOrganisationUsage,
 } from "./db/organisations.js";
 import {
@@ -41,11 +42,13 @@ import {
   createLocation,
   geocodeLocationName,
   updateLocation,
+  deleteLocation,
   getLocationUsage,
 } from "./db/locations.js";
 import {
   listAllParticipants,
   updateParticipant,
+  deleteParticipant,
 } from "./db/participants.js";
 import {
   getCaseRawById,
@@ -141,9 +144,12 @@ export default {
       // -------------------------------------------------------------------
       if (url.pathname === "/api/config" && request.method === "GET") {
         const clerkEnabled = adminHost && Boolean(env.CLERK_PUBLISHABLE_KEY);
+        const isLocalHost = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+        const appEnv = isLocalHost ? "local" : env.APP_ENV || "production";
         return jsonResponse(
           {
             mode: adminHost ? "admin" : "public",
+            environment: appEnv,
             clerkEnabled,
             clerkPublishableKey: clerkEnabled ? env.CLERK_PUBLISHABLE_KEY : null,
             clerkFrontendApi: clerkEnabled ? env.CLERK_FRONTEND_API || null : null,
@@ -419,6 +425,69 @@ export default {
         }
         const data = await listAllParticipants(env.DB);
         return jsonResponse(data, 200, { ...corsHeaders, "Cache-Control": "no-store" });
+      }
+
+      if (url.pathname === "/api/admin/organisations" && request.method === "DELETE") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let targetId = url.searchParams.get("id");
+        if (!targetId) {
+          const body = await request.json().catch(() => ({}));
+          targetId = body?.id;
+        }
+        const res = await deleteOrganisation(env.DB, targetId);
+        if (res.error) {
+          return jsonResponse(
+            { error: res.error, ...(res.relationships ? { relationships: res.relationships } : {}) },
+            res.status || 400,
+            corsHeaders
+          );
+        }
+        return jsonResponse({ success: true, ...res }, 200, corsHeaders);
+      }
+
+      if (url.pathname === "/api/admin/locations" && request.method === "DELETE") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let targetId = url.searchParams.get("id");
+        if (!targetId) {
+          const body = await request.json().catch(() => ({}));
+          targetId = body?.id;
+        }
+        const res = await deleteLocation(env.DB, targetId);
+        if (res.error) {
+          return jsonResponse(
+            { error: res.error, ...(res.relationships ? { relationships: res.relationships } : {}) },
+            res.status || 400,
+            corsHeaders
+          );
+        }
+        return jsonResponse({ success: true, ...res }, 200, corsHeaders);
+      }
+
+      if (url.pathname === "/api/admin/participants" && request.method === "DELETE") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated) {
+          return jsonResponse({ error: staff.reason }, staffAuthErrorStatus(staff), corsHeaders);
+        }
+        let targetId = url.searchParams.get("id");
+        if (!targetId) {
+          const body = await request.json().catch(() => ({}));
+          targetId = body?.id;
+        }
+        const res = await deleteParticipant(env.DB, targetId);
+        if (res.error) {
+          return jsonResponse(
+            { error: res.error, ...(res.relationships ? { relationships: res.relationships } : {}) },
+            res.status || 400,
+            corsHeaders
+          );
+        }
+        return jsonResponse({ success: true, ...res }, 200, corsHeaders);
       }
 
       if (url.pathname === "/api/admin/participants/update" && (request.method === "POST" || request.method === "PATCH")) {

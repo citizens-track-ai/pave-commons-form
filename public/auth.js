@@ -14,6 +14,57 @@
   let cachedConfig = null;
   let clerkReadyPromise = null;
 
+  const ENV_META = {
+    staging: { label: "STAGING", titlePrefix: "[STAGING] " },
+    local: { label: "LOCAL DEV", titlePrefix: "[LOCAL] " },
+  };
+
+  function applyEnvironmentIndicator(envName) {
+    const normalized = String(envName || "").trim().toLowerCase();
+    const meta = ENV_META[normalized];
+    const cleanTitle = (document.title || "").replace(/^\[(STAGING|LOCAL)\]\s+/i, "");
+
+    if (!meta) {
+      delete document.documentElement.dataset.appEnv;
+      document.title = cleanTitle;
+      const existing = document.getElementById("paveEnvBadge");
+      if (existing) existing.remove();
+      return;
+    }
+
+    document.documentElement.dataset.appEnv = normalized;
+    document.title = `${meta.titlePrefix}${cleanTitle}`;
+
+    const mountBadge = () => {
+      if (!document.body) return;
+      let badge = document.getElementById("paveEnvBadge");
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.id = "paveEnvBadge";
+        badge.className = "env-indicator-badge";
+        badge.setAttribute("aria-hidden", "true");
+        document.body.appendChild(badge);
+      }
+      badge.textContent = meta.label;
+    };
+
+    if (document.body) {
+      mountBadge();
+    } else {
+      document.addEventListener("DOMContentLoaded", mountBadge, { once: true });
+    }
+  }
+
+  // Immediate hostname pre-check so the frame renders with zero flicker before /api/config resolves
+  (function preApplyEnvFromHost() {
+    const host = (window.location.hostname || "").toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1") {
+      applyEnvironmentIndicator("local");
+    } else if (/^pave-staging\.|-staging\./i.test(host)) {
+      applyEnvironmentIndicator("staging");
+    }
+  })();
+
   async function getConfig() {
     if (cachedConfig) return cachedConfig;
     if (!configPromise) {
@@ -28,6 +79,9 @@
             publicFormOrigin: window.location.origin,
             adminOrigin: window.location.origin,
           };
+          if (cachedConfig.environment) {
+            applyEnvironmentIndicator(cachedConfig.environment);
+          }
           window.PAVE_CONFIG = cachedConfig;
           return cachedConfig;
         })

@@ -433,3 +433,64 @@ export async function getOrganisationUsage(db, rawOrgId) {
     cases: Array.from(byCase.values()),
   };
 }
+
+function formatRelationshipList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+export async function deleteOrganisation(db, rawOrgId) {
+  const orgId = Number(rawOrgId);
+  if (!orgId || isNaN(orgId)) {
+    return { error: "Valid organisation ID is required.", status: 400 };
+  }
+
+  const [existing, caseCntRow, locCntRow] = await Promise.all([
+    db.prepare("SELECT id, name FROM organisations WHERE id = ?").bind(orgId).first(),
+    db
+      .prepare("SELECT COUNT(DISTINCT case_id) AS cnt FROM case_organisations WHERE organisation_id = ?")
+      .bind(orgId)
+      .first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM organisation_locations WHERE organisation_id = ?")
+      .bind(orgId)
+      .first(),
+  ]);
+
+  if (!existing) {
+    return { error: "Organisation not found.", status: 404 };
+  }
+
+  const caseCount = Number(caseCntRow?.cnt || 0);
+  const locationCount = Number(locCntRow?.cnt || 0);
+  if (caseCount > 0 || locationCount > 0) {
+    const parts = [];
+    if (caseCount > 0) parts.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+    if (locationCount > 0) parts.push(`${locationCount} location${locationCount === 1 ? "" : "s"}`);
+    return {
+      error: `Cannot delete organisation while still linked to ${formatRelationshipList(parts)}. Unlink all relationships first.`,
+      status: 409,
+      relationships: { cases: caseCount, locations: locationCount },
+    };
+  }
+
+  const delRes = await db
+    .prepare(
+      `DELETE FROM organisations
+       WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM case_organisations WHERE organisation_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM organisation_locations WHERE organisation_id = ?)`
+    )
+    .bind(orgId, orgId, orgId)
+    .run();
+
+  if (!delRes?.meta?.changes) {
+    return {
+      error: "Organisation is currently linked to another record and cannot be deleted.",
+      status: 409,
+    };
+  }
+
+  return { deleted: true, id: orgId, name: existing.name };
+}

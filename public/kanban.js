@@ -3115,6 +3115,65 @@ function isOrgModalDirty() {
   return JSON.stringify(readOrgModalValues()) !== JSON.stringify(orgModalState.snapshot);
 }
 
+function formatBlockerList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+function syncDeleteZoneState({ zoneEl, btn, hintEl, confirmBar, blockers, loading = false, locationOnlyTip = "" }) {
+  if (confirmBar) confirmBar.classList.add("hidden");
+  if (!btn || !hintEl) return;
+
+  if (loading) {
+    btn.disabled = true;
+    zoneEl?.classList.remove("is-enabled");
+    hintEl.textContent = "Checking linked relationships...";
+    return;
+  }
+
+  if (!blockers || blockers.length === 0) {
+    btn.disabled = false;
+    zoneEl?.classList.add("is-enabled");
+    hintEl.textContent = "No linked relationships. This record can be permanently deleted.";
+  } else {
+    btn.disabled = true;
+    zoneEl?.classList.remove("is-enabled");
+    const base = `Cannot delete while linked to ${formatBlockerList(blockers)}. Unlink all relationships first.`;
+    hintEl.textContent = locationOnlyTip ? `${base} ${locationOnlyTip}` : base;
+  }
+}
+
+function buildOrgDeleteBlockers(caseCount, locCount) {
+  const blockers = [];
+  if (caseCount > 0) blockers.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+  if (locCount > 0) blockers.push(`${locCount} location${locCount === 1 ? "" : "s"}`);
+  return {
+    blockers,
+    locationOnlyTip:
+      caseCount === 0 && locCount > 0 ? "Clear Main Location above and save changes first." : "",
+  };
+}
+
+function buildLocDeleteBlockers(caseCount, orgCount, partCount) {
+  const blockers = [];
+  if (caseCount > 0) blockers.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+  if (orgCount > 0) blockers.push(`${orgCount} organisation${orgCount === 1 ? "" : "s"}`);
+  if (partCount > 0) blockers.push(`${partCount} participant${partCount === 1 ? "" : "s"}`);
+  return { blockers };
+}
+
+function buildPartDeleteBlockers(caseCount, locCount) {
+  const blockers = [];
+  if (caseCount > 0) blockers.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+  if (locCount > 0) blockers.push(`${locCount} location${locCount === 1 ? "" : "s"}`);
+  return {
+    blockers,
+    locationOnlyTip:
+      caseCount === 0 && locCount > 0 ? "Remove Linked Map Locations above and save changes first." : "",
+  };
+}
+
 function syncOrgModalWebsitePreview() {
   const val = document.getElementById("editOrgWebsite")?.value.trim() || "";
   const link = document.getElementById("editOrgWebsiteLink");
@@ -3160,6 +3219,21 @@ async function openOrgEditModal(orgId) {
         : `<p class="dialog-usage-empty">No linked cases yet.</p>`;
   }
 
+  const locCount = Array.isArray(org.locations) ? org.locations.length : 0;
+  const orgDelEls = {
+    zoneEl: document.getElementById("orgDeleteZone"),
+    btn: document.getElementById("orgDeleteBtn"),
+    hintEl: document.getElementById("orgDeleteHint"),
+    confirmBar: document.getElementById("orgDeleteConfirmBar"),
+  };
+  const initOrgDel = buildOrgDeleteBlockers(caseCount, locCount);
+  syncDeleteZoneState({
+    ...orgDelEls,
+    blockers: initOrgDel.blockers,
+    loading: caseCount > 0,
+    locationOnlyTip: initOrgDel.locationOnlyTip,
+  });
+
   orgModalState.snapshot = readOrgModalValues();
   dialogControllers.org?.open();
 
@@ -3178,6 +3252,13 @@ async function openOrgEditModal(orgId) {
       cases.length > 0
         ? `Linked to ${cases.length} case${cases.length === 1 ? "" : "s"}`
         : "Not linked to any cases";
+
+    const liveOrgDel = buildOrgDeleteBlockers(cases.length, locCount);
+    syncDeleteZoneState({
+      ...orgDelEls,
+      blockers: liveOrgDel.blockers,
+      locationOnlyTip: liveOrgDel.locationOnlyTip,
+    });
 
     if (filterBtn) {
       filterBtn.classList.toggle("hidden", cases.length === 0);
@@ -3241,7 +3322,54 @@ function initOrgEditModal() {
       orgModalState = { id: null, snapshot: null, usageToken: orgModalState.usageToken + 1, usageCaseIds: [] };
       editOrgLocPicker?.reset();
       errEl?.classList.add("hidden");
+      document.getElementById("orgDeleteConfirmBar")?.classList.add("hidden");
     },
+  });
+
+  const orgDeleteBtn = document.getElementById("orgDeleteBtn");
+  const orgDeleteConfirmBar = document.getElementById("orgDeleteConfirmBar");
+  const orgDeleteConfirmBtn = document.getElementById("orgDeleteConfirmBtn");
+  const orgDeleteCancelBtn = document.getElementById("orgDeleteCancelBtn");
+
+  orgDeleteBtn?.addEventListener("click", () => {
+    if (orgDeleteBtn.disabled || !orgModalState.id) return;
+    errEl?.classList.add("hidden");
+    orgDeleteConfirmBar?.classList.remove("hidden");
+  });
+
+  orgDeleteCancelBtn?.addEventListener("click", () => {
+    orgDeleteConfirmBar?.classList.add("hidden");
+  });
+
+  orgDeleteConfirmBtn?.addEventListener("click", async () => {
+    const targetId = orgModalState.id;
+    if (!targetId) return;
+    errEl?.classList.add("hidden");
+    orgDeleteConfirmBtn.disabled = true;
+    orgDeleteConfirmBtn.textContent = "Deleting...";
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders();
+      const res = await fetch(`/api/admin/organisations?id=${encodeURIComponent(targetId)}`, {
+        method: "DELETE",
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      state.organisations = state.organisations.filter((o) => Number(o.id) !== Number(targetId));
+      renderOrganisationsTable();
+      dialogControllers.org?.forceClose("deleted");
+      showToast(`Deleted organisation "${data.name || `#${targetId}`}".`, "success");
+    } catch (err) {
+      orgDeleteConfirmBar?.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    } finally {
+      orgDeleteConfirmBtn.disabled = false;
+      orgDeleteConfirmBtn.textContent = "Confirm Delete";
+    }
   });
 
   document.getElementById("orgFilterCasesBtn")?.addEventListener("click", () => {
@@ -3375,6 +3503,19 @@ async function openLocEditModal(locId) {
         : `<p class="dialog-usage-empty">No linked cases, organisations, or participants yet.</p>`;
   }
 
+  const locDelEls = {
+    zoneEl: document.getElementById("locDeleteZone"),
+    btn: document.getElementById("locDeleteBtn"),
+    hintEl: document.getElementById("locDeleteHint"),
+    confirmBar: document.getElementById("locDeleteConfirmBar"),
+  };
+  const initLocDel = buildLocDeleteBlockers(cCount, oCount, pCount);
+  syncDeleteZoneState({
+    ...locDelEls,
+    blockers: initLocDel.blockers,
+    loading: total > 0,
+  });
+
   locModalState.snapshot = readLocModalValues();
   dialogControllers.loc?.open();
 
@@ -3393,6 +3534,12 @@ async function openLocEditModal(locId) {
 
     metaEl.textContent =
       `Used by ${cases.length} case${cases.length === 1 ? "" : "s"} · ${orgs.length} organisation${orgs.length === 1 ? "" : "s"} · ${parts.length} participant${parts.length === 1 ? "" : "s"}`;
+
+    const liveLocDel = buildLocDeleteBlockers(cases.length, orgs.length, parts.length);
+    syncDeleteZoneState({
+      ...locDelEls,
+      blockers: liveLocDel.blockers,
+    });
 
     if (!groupsEl) return;
     const sections = [];
@@ -3518,7 +3665,54 @@ function initLocEditModal() {
       locModalState = { id: null, snapshot: null, usageToken: locModalState.usageToken + 1 };
       errEl?.classList.add("hidden");
       if (geoStatus) geoStatus.textContent = "";
+      document.getElementById("locDeleteConfirmBar")?.classList.add("hidden");
     },
+  });
+
+  const locDeleteBtn = document.getElementById("locDeleteBtn");
+  const locDeleteConfirmBar = document.getElementById("locDeleteConfirmBar");
+  const locDeleteConfirmBtn = document.getElementById("locDeleteConfirmBtn");
+  const locDeleteCancelBtn = document.getElementById("locDeleteCancelBtn");
+
+  locDeleteBtn?.addEventListener("click", () => {
+    if (locDeleteBtn.disabled || !locModalState.id) return;
+    errEl?.classList.add("hidden");
+    locDeleteConfirmBar?.classList.remove("hidden");
+  });
+
+  locDeleteCancelBtn?.addEventListener("click", () => {
+    locDeleteConfirmBar?.classList.add("hidden");
+  });
+
+  locDeleteConfirmBtn?.addEventListener("click", async () => {
+    const targetId = locModalState.id;
+    if (!targetId) return;
+    errEl?.classList.add("hidden");
+    locDeleteConfirmBtn.disabled = true;
+    locDeleteConfirmBtn.textContent = "Deleting...";
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders();
+      const res = await fetch(`/api/admin/locations?id=${encodeURIComponent(targetId)}`, {
+        method: "DELETE",
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      state.locations = state.locations.filter((l) => Number(l.id) !== Number(targetId));
+      renderLocationsTable();
+      dialogControllers.loc?.forceClose("deleted");
+      showToast(`Deleted location "${data.name || `#${targetId}`}".`, "success");
+    } catch (err) {
+      locDeleteConfirmBar?.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    } finally {
+      locDeleteConfirmBtn.disabled = false;
+      locDeleteConfirmBtn.textContent = "Confirm Delete";
+    }
   });
 
   document.getElementById("locUsageGroups")?.addEventListener("click", (e) => {
@@ -4149,6 +4343,19 @@ function openParticipantEditModal(partId) {
         : `<p class="dialog-usage-empty">Not linked to any case.</p>`;
   }
 
+  const partDel = buildPartDeleteBlockers(
+    cases.length,
+    Array.isArray(p.locations) ? p.locations.length : 0
+  );
+  syncDeleteZoneState({
+    zoneEl: document.getElementById("partDeleteZone"),
+    btn: document.getElementById("partDeleteBtn"),
+    hintEl: document.getElementById("partDeleteHint"),
+    confirmBar: document.getElementById("partDeleteConfirmBar"),
+    blockers: partDel.blockers,
+    locationOnlyTip: partDel.locationOnlyTip,
+  });
+
   partModalState.snapshot = readParticipantModalValues();
   dialogControllers.part?.open();
 }
@@ -4173,7 +4380,54 @@ function initParticipantEditModal() {
       partModalState = { id: null, snapshot: null };
       editPartLocPicker?.reset();
       errEl?.classList.add("hidden");
+      document.getElementById("partDeleteConfirmBar")?.classList.add("hidden");
     },
+  });
+
+  const partDeleteBtn = document.getElementById("partDeleteBtn");
+  const partDeleteConfirmBar = document.getElementById("partDeleteConfirmBar");
+  const partDeleteConfirmBtn = document.getElementById("partDeleteConfirmBtn");
+  const partDeleteCancelBtn = document.getElementById("partDeleteCancelBtn");
+
+  partDeleteBtn?.addEventListener("click", () => {
+    if (partDeleteBtn.disabled || !partModalState.id) return;
+    errEl?.classList.add("hidden");
+    partDeleteConfirmBar?.classList.remove("hidden");
+  });
+
+  partDeleteCancelBtn?.addEventListener("click", () => {
+    partDeleteConfirmBar?.classList.add("hidden");
+  });
+
+  partDeleteConfirmBtn?.addEventListener("click", async () => {
+    const targetId = partModalState.id;
+    if (!targetId) return;
+    errEl?.classList.add("hidden");
+    partDeleteConfirmBtn.disabled = true;
+    partDeleteConfirmBtn.textContent = "Deleting...";
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders();
+      const res = await fetch(`/api/admin/participants?id=${encodeURIComponent(targetId)}`, {
+        method: "DELETE",
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      state.participants = state.participants.filter((item) => Number(item.id) !== Number(targetId));
+      renderParticipantsTable();
+      dialogControllers.part?.forceClose("deleted");
+      showToast(`Deleted participant group "${data.groupDescription || `#${targetId}`}".`, "success");
+    } catch (err) {
+      partDeleteConfirmBar?.classList.add("hidden");
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    } finally {
+      partDeleteConfirmBtn.disabled = false;
+      partDeleteConfirmBtn.textContent = "Confirm Delete";
+    }
   });
 
   form?.addEventListener("input", () => dialogControllers.part?.syncDirtyState());

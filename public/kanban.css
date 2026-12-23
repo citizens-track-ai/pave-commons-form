@@ -2130,3 +2130,99 @@ dialog.admin-edit-dialog.is-confirming-discard .btn-toolbar-danger {
 .col-part-rec { min-width: 145px; }
 .col-part-methods { min-width: 180px; max-width: 260px; }
 .col-part-locs { min-width: 165px; max-width: 240px; }
+
+/* ========================================================================== */
+/* Modal Delete Zone (Unlinked Organisations, Locations & Participants)       */
+/* ========================================================================== */
+
+.dialog-delete-zone {
+  margin-top: 0.25rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.dialog-delete-zone.is-enabled {
+  border-color: #fecaca;
+  background-color: #fef2f2;
+}
+
+.dialog-delete-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.dialog-delete-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #475569;
+  flex: 1;
+  min-width: 180px;
+}
+
+.dialog-delete-zone.is-enabled .dialog-delete-note {
+  color: #7f1d1d;
+}
+
+.btn-dialog-delete {
+  padding: 0.42rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background-color: #ffffff;
+  color: #b91c1c;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-dialog-delete:hover:not(:disabled) {
+  background-color: #fee2e2;
+  border-color: #ef4444;
+}
+
+.btn-dialog-delete.is-solid {
+  background-color: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+.btn-dialog-delete.is-solid:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.btn-dialog-delete:disabled {
+  border-color: #cbd5e1;
+  background-color: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.dialog-delete-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  border: 1px solid #f87171;
+  background-color: #fee2e2;
+  color: #7f1d1d;
+  font-size: 0.81rem;
+  font-weight: 600;
+}
+
+.dialog-delete-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}

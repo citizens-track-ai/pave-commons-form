@@ -203,3 +203,64 @@ export async function updateParticipant(db, body) {
 
   return { participant: formatParticipantRow(freshRow, locations, cases) };
 }
+
+function formatRelationshipList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+export async function deleteParticipant(db, rawPartId) {
+  const partId = Number(rawPartId);
+  if (!partId || isNaN(partId)) {
+    return { error: "Valid participant ID is required.", status: 400 };
+  }
+
+  const [existing, caseCntRow, locCntRow] = await Promise.all([
+    db.prepare("SELECT id, group_description FROM participants WHERE id = ?").bind(partId).first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM case_participants WHERE participant_id = ?")
+      .bind(partId)
+      .first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM participant_locations WHERE participant_id = ?")
+      .bind(partId)
+      .first(),
+  ]);
+
+  if (!existing) {
+    return { error: "Participant group not found.", status: 404 };
+  }
+
+  const caseCount = Number(caseCntRow?.cnt || 0);
+  const locationCount = Number(locCntRow?.cnt || 0);
+  if (caseCount > 0 || locationCount > 0) {
+    const parts = [];
+    if (caseCount > 0) parts.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+    if (locationCount > 0) parts.push(`${locationCount} location${locationCount === 1 ? "" : "s"}`);
+    return {
+      error: `Cannot delete participant group while still linked to ${formatRelationshipList(parts)}. Unlink all relationships first.`,
+      status: 409,
+      relationships: { cases: caseCount, locations: locationCount },
+    };
+  }
+
+  const delRes = await db
+    .prepare(
+      `DELETE FROM participants
+       WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM case_participants WHERE participant_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM participant_locations WHERE participant_id = ?)`
+    )
+    .bind(partId, partId, partId)
+    .run();
+
+  if (!delRes?.meta?.changes) {
+    return {
+      error: "Participant group is currently linked to another record and cannot be deleted.",
+      status: 409,
+    };
+  }
+
+  return { deleted: true, id: partId, groupDescription: existing.group_description };
+}

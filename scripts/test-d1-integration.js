@@ -20,17 +20,20 @@ import {
   listAllOrganisations,
   createOrganisation,
   updateOrganisation,
+  deleteOrganisation,
   getOrganisationUsage,
 } from "../src/db/organisations.js";
 import {
   listAllLocations,
   createLocation,
   updateLocation,
+  deleteLocation,
   getLocationUsage,
 } from "../src/db/locations.js";
 import {
   listAllParticipants,
   updateParticipant,
+  deleteParticipant,
 } from "../src/db/participants.js";
 import {
   buildRawMimeEmail,
@@ -360,6 +363,73 @@ async function runRepositoryTests() {
   assert.equal(saveRes.syncedData.participants[0].locations[0].isNew, undefined);
   assert.equal(saveRes.syncedData.participants[0].locations[0].name, "Bristol");
   console.log("✓ saveCase syncedData hydrates newly created orgs & participant locations passed.");
+
+  // --- Safe deletion guards (reject linked with 409, allow unlinked) ---
+  const newOrgId = saveRes.syncedData.leadOrganisations[0].id;
+  const bristolLocId = saveRes.syncedData.participants[0].locations[0].id;
+
+  // Organisation linked to case -> 409
+  const delOrgLinkedCase = await deleteOrganisation(db, newOrgId);
+  assert.equal(delOrgLinkedCase.status, 409);
+  assert.equal(delOrgLinkedCase.relationships.cases, 1);
+
+  // Unlink org from case, link to location -> still 409
+  db.raw.prepare("DELETE FROM case_organisations WHERE organisation_id = ?").run(newOrgId);
+  db.raw
+    .prepare("INSERT INTO organisation_locations (organisation_id, location_id) VALUES (?, ?)")
+    .run(newOrgId, bristolLocId);
+  const delOrgLinkedLoc = await deleteOrganisation(db, newOrgId);
+  assert.equal(delOrgLinkedLoc.status, 409);
+  assert.equal(delOrgLinkedLoc.relationships.locations, 1);
+
+  // Unlink org from location -> succeeds, second delete -> 404
+  db.raw.prepare("DELETE FROM organisation_locations WHERE organisation_id = ?").run(newOrgId);
+  const delOrgOk = await deleteOrganisation(db, newOrgId);
+  assert.equal(delOrgOk.deleted, true);
+  assert.equal(delOrgOk.id, newOrgId);
+  const delOrgMissing = await deleteOrganisation(db, newOrgId);
+  assert.equal(delOrgMissing.status, 404);
+
+  // Location linked to participant -> 409
+  const delLocPart = await deleteLocation(db, bristolLocId);
+  assert.equal(delLocPart.status, 409);
+  assert.equal(delLocPart.relationships.participants, 1);
+
+  // Participant linked to case -> 409
+  const delPartCase = await deleteParticipant(db, 1);
+  assert.equal(delPartCase.status, 409);
+  assert.equal(delPartCase.relationships.cases, 1);
+
+  // Unlink participant from case (still linked to location) -> 409
+  db.raw.prepare("DELETE FROM case_participants WHERE participant_id = ?").run(1);
+  const delPartLoc = await deleteParticipant(db, 1);
+  assert.equal(delPartLoc.status, 409);
+  assert.ok(delPartLoc.relationships.locations >= 1);
+
+  // Unlink participant from all locations -> participant & now-orphan Bristol location can be deleted
+  db.raw.prepare("DELETE FROM participant_locations WHERE participant_id = ?").run(1);
+  const delPartOk = await deleteParticipant(db, 1);
+  assert.equal(delPartOk.deleted, true);
+  assert.equal(delPartOk.id, 1);
+
+  const delLocOk = await deleteLocation(db, bristolLocId);
+  assert.equal(delLocOk.deleted, true);
+  assert.equal(delLocOk.id, bristolLocId);
+
+  // Location linked to case_locations -> 409
+  db.raw.prepare("INSERT OR IGNORE INTO case_locations (case_id, location_id) VALUES (1, ?)").run(locCreated.location.id);
+  const delLocCase = await deleteLocation(db, locCreated.location.id);
+  assert.equal(delLocCase.status, 409);
+  assert.equal(delLocCase.relationships.cases, 1);
+
+  // Location linked only to organisation_locations -> 409
+  db.raw.prepare("DELETE FROM case_locations WHERE location_id = ?").run(locCreated.location.id);
+  db.raw.prepare("INSERT OR IGNORE INTO organisation_locations (organisation_id, location_id) VALUES (?, ?)").run(orgCreated.organisation.id, locCreated.location.id);
+  const delLocOrg = await deleteLocation(db, locCreated.location.id);
+  assert.equal(delLocOrg.status, 409);
+  assert.equal(delLocOrg.relationships.organisations, 1);
+
+  console.log("✓ deleteOrganisation, deleteParticipant & deleteLocation relationship guards passed.");
 }
 
 const DB_NAME = "pave-casebook-db";

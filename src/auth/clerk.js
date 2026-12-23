@@ -68,21 +68,41 @@ export function isAdminHost(url, env) {
   return false;
 }
 
-export function getAuthorizedParties(env) {
+export function getAuthorizedParties(env, reqUrl = null) {
   const raw = env?.CLERK_AUTHORIZED_PARTIES || "";
   const list = raw
     .split(/[,;\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (list.length > 0) return list;
+  const parties =
+    list.length > 0
+      ? [...list]
+      : [
+          getAdminOrigin(env),
+          "https://tools.citizens-track.org",
+          "http://localhost:8787",
+          "http://127.0.0.1:8787",
+        ];
 
-  return [
-    getAdminOrigin(env),
-    "https://tools.citizens-track.org",
-    "http://localhost:8787",
-    "http://127.0.0.1:8787",
-  ];
+  if (reqUrl) {
+    const host = (reqUrl.hostname || "").toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1") {
+      const portPart = reqUrl.port ? `:${reqUrl.port}` : "";
+      const candidates = [
+        reqUrl.origin,
+        `${reqUrl.protocol}//localhost${portPart}`,
+        `${reqUrl.protocol}//127.0.0.1${portPart}`,
+      ];
+      for (const origin of candidates) {
+        if (origin && !parties.includes(origin)) {
+          parties.push(origin);
+        }
+      }
+    }
+  }
+
+  return parties;
 }
 
 export function extractPavePermissions(claims) {
@@ -257,7 +277,7 @@ export async function verifyStaffUser(request, env, url) {
     return unauthenticatedResult("Please sign in to continue.");
   }
 
-  const authorizedParties = getAuthorizedParties(env);
+  const authorizedParties = getAuthorizedParties(env, reqUrl);
   let claims = null;
 
   try {

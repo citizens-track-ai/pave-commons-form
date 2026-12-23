@@ -65,93 +65,6 @@
           </div>
         </div>
       </div>
-      <!-- ================================================================ -->
-      <!-- PANEL 5: PARTICIPANTS TABLE (filterable, sortable, modal editor) -->
-      <!-- ================================================================ -->
-      <div id="panel-participants" role="tabpanel" aria-labelledby="tab-participants" class="admin-tabpanel" hidden>
-        <section class="kanban-toolbar" aria-label="Participants filters and controls">
-          <div class="toolbar-filter-group">
-            <div class="toolbar-search-wrapper">
-              <span class="search-icon" aria-hidden="true">🔍</span>
-              <input type="search" id="partsSearchInput" class="kanban-search-input"
-                placeholder="Search group, case, target population, or location..." aria-label="Search participants" />
-              <button type="button" id="partsSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear participants search">&times;</button>
-            </div>
-
-            <div class="toolbar-control-item">
-              <label for="partsRecruitmentFilter">Recruitment:</label>
-              <select id="partsRecruitmentFilter" class="kanban-select">
-                <option value="all">All Methods</option>
-                <option value="Self selected / volunteered">Self selected / volunteered</option>
-                <option value="Demographic lottery">Demographic lottery</option>
-                <option value="Peer recruitment (snowball)">Peer recruitment (snowball)</option>
-                <option value="Statistical sample">Statistical sample</option>
-                <option value="Other">Other</option>
-                <option value="none">Not Set</option>
-              </select>
-            </div>
-
-            <div class="toolbar-control-item">
-              <label for="partsQualityFilter">Filter:</label>
-              <select id="partsQualityFilter" class="kanban-select">
-                <option value="all">All Participants</option>
-                <option value="missing-location">Missing Map Location</option>
-                <option value="missing-count">Missing Count</option>
-                <option value="unlinked">Unlinked (0 cases)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="toolbar-actions-group">
-            <span id="partsStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
-            <button type="button" id="partsResetFiltersBtn" class="btn-toolbar-secondary hidden">Reset Filters</button>
-            <button type="button" id="partsRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
-          </div>
-        </section>
-
-        <section class="admin-table-section">
-          <div id="partsContextChipBar" class="context-filter-bar hidden" role="status"></div>
-          <div tabindex="0" role="region" aria-labelledby="partsTableCaption" class="table-wrapper">
-            <table id="participantsTable" class="admin-data-table">
-              <caption id="partsTableCaption" class="sr-only">Participant Groups Directory</caption>
-              <thead>
-                <tr>
-                  <th scope="col" data-type="number" class="col-id">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">ID</button>
-                  </th>
-                  <th scope="col" data-type="text" class="col-part-desc">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Participant Group</button>
-                  </th>
-                  <th scope="col" data-type="text" class="col-part-cases">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Case(s)</button>
-                  </th>
-                  <th scope="col" data-type="number" class="col-part-num">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Count</button>
-                  </th>
-                  <th scope="col" data-type="number" class="col-part-num">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Hours</button>
-                  </th>
-                  <th scope="col" data-type="text" class="col-part-rec">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Recruitment</button>
-                  </th>
-                  <th scope="col" data-type="text" class="col-part-methods">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Methods</button>
-                  </th>
-                  <th scope="col" data-type="text" class="col-part-locs">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Map Locations</button>
-                  </th>
-                  <th scope="col" data-type="number" class="col-updated" aria-sort="descending">
-                    <button type="button" aria-description="Sortable" commandfor="participantsTable" command="--sort">Updated</button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody id="partsTableBody">
-                <tr><td colspan="9" class="table-empty-cell">Open this tab to load participant groups.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
     </main>
 
     <!-- Main Authenticated Admin Workspace -->
@@ -1008,6 +921,20 @@
             </div>
             <div id="orgUsageList" class="dialog-usage-list"></div>
           </section>
+
+          <section class="dialog-delete-zone" id="orgDeleteZone" aria-label="Delete organisation">
+            <div class="dialog-delete-row">
+              <p id="orgDeleteHint" class="dialog-delete-note">Checking linked relationships...</p>
+              <button type="button" id="orgDeleteBtn" class="btn-dialog-delete" disabled>Delete Organisation</button>
+            </div>
+            <div id="orgDeleteConfirmBar" class="dialog-delete-confirm hidden" role="alert">
+              <span>Permanently delete this organisation? This cannot be undone.</span>
+              <div class="dialog-delete-confirm-actions">
+                <button type="button" id="orgDeleteCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+                <button type="button" id="orgDeleteConfirmBtn" class="btn-dialog-delete is-solid">Confirm Delete</button>
+              </div>
+            </div>
+          </section>
         </div>
 
         <div class="dialog-footer">
@@ -1071,6 +998,20 @@
               <span id="editLocMeta" class="dialog-usage-title"></span>
             </div>
             <div id="locUsageGroups" class="dialog-usage-groups"></div>
+          </section>
+
+          <section class="dialog-delete-zone" id="locDeleteZone" aria-label="Delete location">
+            <div class="dialog-delete-row">
+              <p id="locDeleteHint" class="dialog-delete-note">Checking linked relationships...</p>
+              <button type="button" id="locDeleteBtn" class="btn-dialog-delete" disabled>Delete Location</button>
+            </div>
+            <div id="locDeleteConfirmBar" class="dialog-delete-confirm hidden" role="alert">
+              <span>Permanently delete this location? This cannot be undone.</span>
+              <div class="dialog-delete-confirm-actions">
+                <button type="button" id="locDeleteCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+                <button type="button" id="locDeleteConfirmBtn" class="btn-dialog-delete is-solid">Confirm Delete</button>
+              </div>
+            </div>
           </section>
         </div>
 
@@ -1237,6 +1178,20 @@
               <span class="dialog-usage-title">Linked Case(s)</span>
             </div>
             <div id="editPartLinkedCases" class="dialog-usage-list"></div>
+          </section>
+
+          <section class="dialog-delete-zone" id="partDeleteZone" aria-label="Delete participant group">
+            <div class="dialog-delete-row">
+              <p id="partDeleteHint" class="dialog-delete-note">Checking linked relationships...</p>
+              <button type="button" id="partDeleteBtn" class="btn-dialog-delete" disabled>Delete Participant Group</button>
+            </div>
+            <div id="partDeleteConfirmBar" class="dialog-delete-confirm hidden" role="alert">
+              <span>Permanently delete this participant group? This cannot be undone.</span>
+              <div class="dialog-delete-confirm-actions">
+                <button type="button" id="partDeleteCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+                <button type="button" id="partDeleteConfirmBtn" class="btn-dialog-delete is-solid">Confirm Delete</button>
+              </div>
+            </div>
           </section>
         </div>
 

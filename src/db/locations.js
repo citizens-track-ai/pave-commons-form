@@ -455,3 +455,71 @@ export async function getLocationUsage(db, rawLocationId) {
     participants: Array.from(partMap.values()),
   };
 }
+
+function formatRelationshipList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
+export async function deleteLocation(db, rawLocationId) {
+  const locationId = Number(rawLocationId);
+  if (!locationId || isNaN(locationId)) {
+    return { error: "Valid location ID is required.", status: 400 };
+  }
+
+  const [existing, caseCntRow, orgCntRow, partCntRow] = await Promise.all([
+    db.prepare("SELECT id, name FROM locations WHERE id = ?").bind(locationId).first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM case_locations WHERE location_id = ?")
+      .bind(locationId)
+      .first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM organisation_locations WHERE location_id = ?")
+      .bind(locationId)
+      .first(),
+    db
+      .prepare("SELECT COUNT(*) AS cnt FROM participant_locations WHERE location_id = ?")
+      .bind(locationId)
+      .first(),
+  ]);
+
+  if (!existing) {
+    return { error: "Location not found.", status: 404 };
+  }
+
+  const caseCount = Number(caseCntRow?.cnt || 0);
+  const orgCount = Number(orgCntRow?.cnt || 0);
+  const partCount = Number(partCntRow?.cnt || 0);
+  if (caseCount > 0 || orgCount > 0 || partCount > 0) {
+    const parts = [];
+    if (caseCount > 0) parts.push(`${caseCount} case${caseCount === 1 ? "" : "s"}`);
+    if (orgCount > 0) parts.push(`${orgCount} organisation${orgCount === 1 ? "" : "s"}`);
+    if (partCount > 0) parts.push(`${partCount} participant${partCount === 1 ? "" : "s"}`);
+    return {
+      error: `Cannot delete location while still linked to ${formatRelationshipList(parts)}. Unlink all relationships first.`,
+      status: 409,
+      relationships: { cases: caseCount, organisations: orgCount, participants: partCount },
+    };
+  }
+
+  const delRes = await db
+    .prepare(
+      `DELETE FROM locations
+       WHERE id = ?
+         AND NOT EXISTS (SELECT 1 FROM case_locations WHERE location_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM organisation_locations WHERE location_id = ?)
+         AND NOT EXISTS (SELECT 1 FROM participant_locations WHERE location_id = ?)`
+    )
+    .bind(locationId, locationId, locationId, locationId)
+    .run();
+
+  if (!delRes?.meta?.changes) {
+    return {
+      error: "Location is currently linked to another record and cannot be deleted.",
+      status: 409,
+    };
+  }
+
+  return { deleted: true, id: locationId, name: existing.name };
+}

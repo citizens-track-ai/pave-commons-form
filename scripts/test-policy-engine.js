@@ -15,7 +15,13 @@ import {
   detectOverlappingEdits,
 } from "../src/schema/policyEngine.js";
 import { verifyToken } from "@clerk/backend";
-import { isAdminHost, extractPavePermissions, extractSessionToken, jwkToSpkiPem } from "../src/auth/clerk.js";
+import {
+  isAdminHost,
+  getAuthorizedParties,
+  extractPavePermissions,
+  extractSessionToken,
+  jwkToSpkiPem,
+} from "../src/auth/clerk.js";
 
 console.log("Running Policy Engine & Clerk RBAC tests...\n");
 
@@ -316,6 +322,19 @@ console.log("Running Policy Engine & Clerk RBAC tests...\n");
   assert.equal(verified.sub, "user_test_123");
   assert.deepEqual(extractPavePermissions(verified), ["pave:editor", "pave:curator"]);
   console.log("✓ Public-key JWT verification (no CLERK_SECRET_KEY) passed.");
+}
+
+// 9. getAuthorizedParties dynamic localhost port support (strict for non-localhost)
+{
+  const env = { CLERK_AUTHORIZED_PARTIES: "http://localhost:8787,http://127.0.0.1:8787" };
+  const localParties = getAuthorizedParties(env, new URL("http://localhost:8788/api/auth/me"));
+  assert.ok(localParties.includes("http://localhost:8787"));
+  assert.ok(localParties.includes("http://localhost:8788"));
+  assert.ok(localParties.includes("http://127.0.0.1:8788"));
+
+  const prodParties = getAuthorizedParties(env, new URL("https://evil.example.com/api/auth/me"));
+  assert.ok(!prodParties.includes("https://evil.example.com"));
+  console.log("✓ Dynamic localhost port in getAuthorizedParties (non-localhost strict) passed.");
 }
 
 console.log("\nAll Policy Engine, Clerk RBAC & Concurrency tests passed! 🎉");

@@ -27,6 +27,7 @@ name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
 
 [vars]
+APP_ENV = "local"
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
 ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
 CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
@@ -58,6 +59,7 @@ name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
 
 [env.production.vars]
+APP_ENV = "production"
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
 ADMIN_ORIGIN = "https://pave.tools.citizens-track.org"
 CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
@@ -88,6 +90,7 @@ name = "SEND_EMAIL"
 allowed_sender_addresses = ["notifications@pavecasebook.org"]
 
 [env.staging.vars]
+APP_ENV = "staging"
 PUBLIC_FORM_ORIGIN = "https://form.pavecasebook.org"
 ADMIN_ORIGIN = "https://pave-staging.tools.citizens-track.org"
 CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsudG9vbHMuY2l0aXplbnMtdHJhY2sub3JnJA"
