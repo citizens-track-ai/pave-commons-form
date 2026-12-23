@@ -851,7 +851,24 @@
                 <div class="edit-link-box">
                   <input type="text" id="workflowEditUrlField" class="edit-link-input" readonly placeholder="Edit link will be available once the case is loaded or saved...">
                   <button type="button" id="workflowCopyEditLinkBtn" class="btn-copy-link" style="white-space: nowrap;">Copy Link</button>
+                  <button type="button" id="workflowRegenerateEditKeyBtn" class="btn-secondary btn-regenerate-link" disabled>Regenerate Link</button>
                 </div>
+                <div id="workflowRegenerateConfirmBox" class="edit-key-confirm-box hidden" role="alert">
+                  <span class="edit-key-confirm-text">Regenerating the edit link will immediately invalidate all previously shared links for this case. Continue?</span>
+                  <div class="edit-key-confirm-actions">
+                    <button type="button" id="workflowRegenerateConfirmBtn" class="btn-danger-inline">Confirm Regenerate</button>
+                    <button type="button" id="workflowRegenerateCancelBtn" class="btn-secondary">Cancel</button>
+                  </div>
+                </div>
+                <p id="workflowEditKeyStatus" class="edit-key-status hidden" role="status"></p>
+                <details id="workflowEditKeyLogDetails" class="edit-key-log-details">
+                  <summary>
+                    Edit link usage log (<span id="workflowEditKeyLogCount">0</span>)<span id="workflowEditKeyLogLatest" class="edit-key-log-latest"></span>
+                  </summary>
+                  <div id="workflowEditKeyLogList" class="edit-key-log-list">
+                    <p class="empty-note">No edit link activity recorded yet.</p>
+                  </div>
+                </details>
               </div>
             </fieldset>
 

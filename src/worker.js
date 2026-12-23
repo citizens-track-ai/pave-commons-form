@@ -57,6 +57,11 @@ import {
   deleteTask,
 } from "./db/tasks.js";
 import {
+  recordEditKeyEvent,
+  listEditKeyEvents,
+  regenerateCaseEditKey,
+} from "./db/editKeys.js";
+import {
   getCaseRawById,
   getCaseRawByEditKey,
   hydrateCaseRelations,
@@ -703,6 +708,16 @@ export default {
 
         if (isStaff) {
           await upsertUserInD1(env.DB, staff.user);
+        } else if (isSubmitter) {
+          await recordEditKeyEvent(env.DB, {
+            caseId: caseRow.id,
+            eventType: "viewed",
+            editKey: storedKey,
+            actorClerkId: null,
+            actorName: "Submitter",
+          }).catch((err) =>
+            console.warn("Failed to record editKey viewed event:", err?.message || err)
+          );
         }
 
         const actorRole = resolveActorRole({ staff, isSubmitter });
@@ -711,17 +726,20 @@ export default {
         let comments = undefined;
         let revisions = undefined;
         let activityWarning = undefined;
+        let editKeyEvents = undefined;
         let assignableUsers = [];
 
         if (isStaff) {
-          const [activity, users] = await Promise.all([
+          const [activity, users, keyEvents] = await Promise.all([
             getCommentsAndRevisions(env.DB, caseRow.id),
             listAssignableUsers(env.DB),
+            listEditKeyEvents(env.DB, caseRow.id),
           ]);
           comments = activity.comments;
           revisions = activity.revisions;
           activityWarning = activity.permissionWarning;
           assignableUsers = users;
+          editKeyEvents = keyEvents;
         }
 
         const serializedCase = serializeFullCase(caseRow, relations, actorRole);
@@ -729,6 +747,7 @@ export default {
           serializedCase.comments = comments;
           serializedCase.revisions = revisions;
           serializedCase.activityWarning = activityWarning;
+          serializedCase.editKeyEvents = editKeyEvents;
         }
 
         return jsonResponse(
@@ -741,6 +760,40 @@ export default {
           200,
           corsHeaders
         );
+      }
+
+      // -------------------------------------------------------------------
+      // 5b. Regenerate Case EditKey (admin host + editor/curator only)
+      // -------------------------------------------------------------------
+      if (url.pathname === "/api/case/regenerate-edit-key" && request.method === "POST") {
+        const staff = await verifyStaffUser(request, env, url);
+        if (!staff.isAuthenticated || !staff.canEdit) {
+          return jsonResponse(
+            { error: staff.reason || "Staff editor or curator access required." },
+            staffAuthErrorStatus(staff),
+            corsHeaders
+          );
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
+        }
+        const caseId = Number(body?.caseId || body?.id);
+        if (!caseId || isNaN(caseId)) {
+          return jsonResponse({ error: "Valid caseId is required." }, 400, corsHeaders);
+        }
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await regenerateCaseEditKey(env.DB, {
+          caseId,
+          staff,
+          publicFormOrigin,
+        });
+        if (res.error) {
+          return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
+        }
+        return jsonResponse(res, 200, { ...corsHeaders, "Cache-Control": "no-store" });
       }
 
       // -------------------------------------------------------------------
@@ -757,8 +810,11 @@ export default {
           if (!caseId || isNaN(caseId)) {
             return jsonResponse({ error: "Valid caseId is required." }, 400, corsHeaders);
           }
-          const activity = await getCommentsAndRevisions(env.DB, caseId);
-          return jsonResponse({ caseId, ...activity }, 200, corsHeaders);
+          const [activity, editKeyEvents] = await Promise.all([
+            getCommentsAndRevisions(env.DB, caseId),
+            listEditKeyEvents(env.DB, caseId),
+          ]);
+          return jsonResponse({ caseId, ...activity, editKeyEvents }, 200, corsHeaders);
         }
 
         let body;
@@ -912,6 +968,19 @@ export default {
             { error: result.error, errors: result.errors },
             result.status || 400,
             corsHeaders
+          );
+        }
+
+        // Record edit-key 'saved' event when a non-staff submitter saves via EditKey
+        if (isEditMode && !isStaffEditor && isSubmitter && result.success) {
+          await recordEditKeyEvent(env.DB, {
+            caseId: result.caseId || existingRec.id,
+            eventType: "saved",
+            editKey: existingRec.edit_key,
+            actorClerkId: null,
+            actorName: "Submitter",
+          }).catch((err) =>
+            console.warn("Failed to record editKey saved event:", err?.message || err)
           );
         }
 

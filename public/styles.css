@@ -4535,3 +4535,189 @@ html[data-app-env="local"] .env-indicator-badge {
     grid-template-columns: 1fr;
   }
 }
+
+/* -------------------------------------------------------------
+ * Edit Key Regeneration & Usage Log (Issue #2)
+ * ------------------------------------------------------------- */
+.btn-regenerate-link {
+  white-space: nowrap;
+  border-color: #f59e0b;
+  color: #92400e;
+  background-color: #fffbeb;
+}
+
+.btn-regenerate-link:hover:not(:disabled) {
+  background-color: #fef3c7;
+  border-color: #d97706;
+  color: #78350f;
+}
+
+.btn-regenerate-link:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.edit-key-confirm-box {
+  margin-top: 0.55rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background-color: #fef2f2;
+  color: #991b1b;
+  font-size: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.edit-key-confirm-box.hidden {
+  display: none;
+}
+
+.edit-key-confirm-text {
+  font-weight: 500;
+  flex: 1 1 240px;
+}
+
+.edit-key-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.btn-danger-inline {
+  background-color: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
+  border-radius: 6px;
+  padding: 0.42rem 0.8rem;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger-inline:hover:not(:disabled) {
+  background-color: #b91c1c;
+}
+
+.btn-danger-inline:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.edit-key-status {
+  margin: 0.45rem 0 0;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: #065f46;
+}
+
+.edit-key-status.is-error {
+  color: #b91c1c;
+}
+
+.edit-key-log-details {
+  margin-top: 0.65rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  padding: 0.45rem 0.7rem;
+}
+
+.edit-key-log-details summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+  list-style-position: inside;
+}
+
+.edit-key-log-latest {
+  font-weight: 400;
+  color: #64748b;
+  margin-left: 0.35rem;
+}
+
+.edit-key-log-list {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.edit-key-log-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.38rem 0.55rem;
+  border-radius: 5px;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  font-size: 0.79rem;
+  color: #334155;
+}
+
+.edit-key-log-item-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.edit-key-event-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: #f1f5f9;
+  color: #475569;
+}
+
+.edit-key-event-badge.is-viewed {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+}
+
+.edit-key-event-badge.is-saved {
+  background-color: #ecfdf5;
+  color: #047857;
+}
+
+.edit-key-event-badge.is-regenerated {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
+.edit-key-event-badge.is-signed-off {
+  background-color: #f3e8ff;
+  color: #6b21a8;
+}
+
+.edit-key-fingerprint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  color: #475569;
+  background-color: #f1f5f9;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+}
+
+.edit-key-log-actor {
+  color: #475569;
+}
+
+.edit-key-log-time {
+  color: #64748b;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}

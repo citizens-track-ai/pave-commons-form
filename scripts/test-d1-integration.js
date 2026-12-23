@@ -47,6 +47,12 @@ import {
   updateTask,
   deleteTask,
 } from "../src/db/tasks.js";
+import {
+  getEditKeyFingerprint,
+  recordEditKeyEvent,
+  listEditKeyEvents,
+  regenerateCaseEditKey,
+} from "../src/db/editKeys.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -55,7 +61,7 @@ import {
 function createInMemoryD1() {
   const sqlite = new DatabaseSync(":memory:");
   const migrationsDir = path.resolve(process.cwd(), "migrations");
-  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql", "0004_case_tasks.sql"]) {
+  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql", "0004_case_tasks.sql", "0006_edit_key_log.sql"]) {
     sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
   }
 
@@ -544,6 +550,88 @@ async function runRepositoryTests() {
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS cnt FROM case_tasks WHERE case_id IN (902, 903)").get().cnt, 0);
   assert.equal(db.raw.prepare("SELECT COUNT(*) AS cnt FROM cases WHERE next_action != '[]'").get().cnt, 0);
   console.log("✓ case_tasks controlled types, revision logging, counts & 0005 legacy migration passed.");
+
+  // --- EditKey rotation & usage audit log (Issue #2) ---
+  assert.equal(getEditKeyFingerprint("abcdef123456"), "3456");
+  assert.equal(getEditKeyFingerprint("abc"), null);
+  assert.equal(getEditKeyFingerprint(""), null);
+
+  const badEvt = await recordEditKeyEvent(db, { caseId: 1, eventType: "invalid_event", editKey: "abcdef123456" });
+  assert.equal(badEvt.status, 400);
+
+  const oldCase1 = db.raw.prepare("SELECT version, edit_key FROM cases WHERE id = 1").get();
+  const oldKey = oldCase1.edit_key;
+  const oldFp = getEditKeyFingerprint(oldKey);
+
+  const viewedEvt = await recordEditKeyEvent(db, {
+    caseId: 1,
+    eventType: "viewed",
+    editKey: oldKey,
+    actorName: "Submitter",
+  });
+  assert.equal(viewedEvt.recorded, true);
+  assert.equal(viewedEvt.keyFingerprint, oldFp);
+
+  const savedEvt = await recordEditKeyEvent(db, {
+    caseId: 1,
+    eventType: "saved",
+    editKey: oldKey,
+    actorName: "Submitter",
+  });
+  assert.equal(savedEvt.recorded, true);
+
+  const signedOffEvt = await recordEditKeyEvent(db, {
+    caseId: 1,
+    eventType: "signed_off",
+    editKey: oldKey,
+    actorName: "Submitter",
+  });
+  assert.equal(signedOffEvt.recorded, true);
+
+  const missingRegen = await regenerateCaseEditKey(db, {
+    caseId: 99999,
+    staff: { user: editorActor },
+    publicFormOrigin: "https://form.pavecasebook.org",
+  });
+  assert.equal(missingRegen.status, 404);
+
+  const regenRes = await regenerateCaseEditKey(db, {
+    caseId: 1,
+    staff: { user: editorActor },
+    publicFormOrigin: "https://form.pavecasebook.org",
+  });
+  assert.equal(regenRes.success, true);
+  assert.equal(regenRes.editKey.length, 16);
+  assert.notEqual(regenRes.editKey, oldKey);
+  assert.equal(regenRes.keyFingerprint, getEditKeyFingerprint(regenRes.editKey));
+  assert.equal(regenRes.version, Number(oldCase1.version) + 1);
+  assert.ok(regenRes.editUrl.includes(`editKey=${encodeURIComponent(regenRes.editKey)}`));
+
+  const updatedCase1 = db.raw.prepare("SELECT version, edit_key FROM cases WHERE id = 1").get();
+  assert.equal(updatedCase1.edit_key, regenRes.editKey);
+  assert.equal(updatedCase1.version, regenRes.version);
+
+  const events = await listEditKeyEvents(db, 1);
+  assert.equal(events.length, 4);
+  assert.equal(events[0].eventType, "regenerated", "Newest event should be first");
+  assert.equal(events[0].keyFingerprint, regenRes.keyFingerprint);
+  assert.equal(events[0].actorClerkId, editorActor.id);
+
+  // Security check: plaintext old/new keys must never appear in audit log or revision history
+  const rawEventsJson = JSON.stringify(db.raw.prepare("SELECT * FROM case_edit_key_events WHERE case_id = 1").all());
+  assert.ok(!rawEventsJson.includes(oldKey), "Old plaintext editKey must never be stored in case_edit_key_events");
+  assert.ok(!rawEventsJson.includes(regenRes.editKey), "New plaintext editKey must never be stored in case_edit_key_events");
+
+  const keyRev = db.raw
+    .prepare("SELECT action, changes_json, case_version FROM case_revisions WHERE case_id = 1 AND action = 'EDIT_KEY_REGENERATED' ORDER BY id DESC LIMIT 1")
+    .get();
+  assert.ok(keyRev, "EDIT_KEY_REGENERATED revision entry must exist");
+  assert.equal(keyRev.case_version, regenRes.version);
+  assert.ok(keyRev.changes_json.includes(`••••${regenRes.keyFingerprint}`));
+  if (oldFp) assert.ok(keyRev.changes_json.includes(`••••${oldFp}`));
+  assert.ok(!keyRev.changes_json.includes(oldKey), "Old plaintext editKey must never be stored in case_revisions");
+  assert.ok(!keyRev.changes_json.includes(regenRes.editKey), "New plaintext editKey must never be stored in case_revisions");
+  console.log("✓ editKey rotation, 4-char fingerprint audit log & no-plaintext-leak checks passed.");
 }
 
 const DB_NAME = "pave-casebook-db";

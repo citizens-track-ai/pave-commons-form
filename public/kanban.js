@@ -2808,6 +2808,64 @@ function isCaseModalDirty() {
   return JSON.stringify(readCaseModalValues()) !== JSON.stringify(caseModalState.snapshot);
 }
 
+function formatEditKeyEventLabel(eventType) {
+  if (eventType === "viewed") return "Opened";
+  if (eventType === "saved") return "Saved";
+  if (eventType === "regenerated") return "Regenerated";
+  if (eventType === "signed_off") return "Signed off";
+  return eventType || "Event";
+}
+
+function getEditKeyEventBadgeClass(eventType) {
+  if (eventType === "viewed") return "is-viewed";
+  if (eventType === "saved") return "is-saved";
+  if (eventType === "regenerated") return "is-regenerated";
+  if (eventType === "signed_off") return "is-signed-off";
+  return "";
+}
+
+function renderCaseModalEditKeyLog(events) {
+  const countEl = document.getElementById("editCaseEditKeyLogCount");
+  const latestEl = document.getElementById("editCaseEditKeyLogLatest");
+  const listEl = document.getElementById("editCaseEditKeyLogList");
+  if (!listEl) return;
+
+  const list = Array.isArray(events) ? events : [];
+  if (countEl) countEl.textContent = String(list.length);
+
+  if (list.length === 0) {
+    if (latestEl) latestEl.textContent = "";
+    listEl.innerHTML = `<p class="dialog-usage-empty">No edit link activity recorded yet.</p>`;
+    return;
+  }
+
+  const latest = list[0];
+  if (latestEl) {
+    latestEl.textContent = ` · Last: ${formatEditKeyEventLabel(latest.eventType)} ${formatFullDateTime(latest.createdAt)}`;
+  }
+
+  listEl.innerHTML = list
+    .map((ev) => {
+      const label = formatEditKeyEventLabel(ev.eventType);
+      const badgeCls = getEditKeyEventBadgeClass(ev.eventType);
+      const fpHtml = ev.keyFingerprint
+        ? `<span class="edit-key-fingerprint">&bull;&bull;&bull;&bull;${escapeHtml(ev.keyFingerprint)}</span>`
+        : "";
+      const actorText = ev.actorName || (ev.eventType === "viewed" || ev.eventType === "saved" ? "Submitter" : "Staff");
+      return `
+        <div class="edit-key-log-item">
+          <div class="edit-key-log-item-main">
+            <span class="edit-key-event-badge ${badgeCls}">${escapeHtml(label)}</span>
+            ${fpHtml}
+            <span class="edit-key-log-actor">${escapeHtml(actorText)}</span>
+          </div>
+          <span class="edit-key-log-time">${escapeHtml(formatFullDateTime(ev.createdAt))}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
 function populateCaseModalControls(caseData) {
   document.getElementById("editCaseTitle").value = caseData.projectTitle || "";
   document.getElementById("editCaseUrl").value = caseData.projectUrl || "";
@@ -2869,11 +2927,19 @@ function populateCaseModalControls(caseData) {
   // Submitter Edit Link
   const editLinkRow = document.getElementById("editCaseEditLinkRow");
   const editLinkInput = document.getElementById("editCaseSubmitterLink");
-  if (caseData.editKey) {
-    editLinkInput.value = `${state.publicFormOrigin}/?id=${caseData.id}&editkey=${encodeURIComponent(caseData.editKey)}`;
+  const copyLinkBtn = document.getElementById("editCaseCopyLinkBtn");
+  if (caseData.id) {
+    if (caseData.editKey) {
+      editLinkInput.value = `${state.publicFormOrigin}/?id=${caseData.id}&editKey=${encodeURIComponent(caseData.editKey)}`;
+      if (copyLinkBtn) copyLinkBtn.disabled = false;
+    } else {
+      editLinkInput.value = "";
+      if (copyLinkBtn) copyLinkBtn.disabled = true;
+    }
     editLinkRow.classList.remove("hidden");
   } else {
     editLinkInput.value = "";
+    if (copyLinkBtn) copyLinkBtn.disabled = true;
     editLinkRow.classList.add("hidden");
   }
 }
@@ -2896,6 +2962,15 @@ async function openCaseEditModal(caseId) {
   document.getElementById("caseEditError").classList.add("hidden");
   document.getElementById("caseEditLoading").classList.remove("hidden");
   document.getElementById("caseEditSaveBtn").disabled = true;
+  document.getElementById("editCaseRegenerateConfirmBar")?.classList.add("hidden");
+  const logDetails = document.getElementById("editCaseEditKeyLogDetails");
+  if (logDetails) logDetails.open = false;
+  const logList = document.getElementById("editCaseEditKeyLogList");
+  if (logList) logList.innerHTML = `<p class="dialog-usage-empty">Loading edit link log...</p>`;
+  const logCount = document.getElementById("editCaseEditKeyLogCount");
+  if (logCount) logCount.textContent = "0";
+  const logLatest = document.getElementById("editCaseEditKeyLogLatest");
+  if (logLatest) logLatest.textContent = "";
 
   populateCaseModalControls(summary);
   loadCaseModalTasks(summary.id, token);
@@ -2917,6 +2992,7 @@ async function openCaseEditModal(caseId) {
     const full = data.case;
     caseModalState.version = Number(full.version || summary.version || 1);
     populateCaseModalControls(full);
+    renderCaseModalEditKeyLog(full.editKeyEvents || []);
     caseModalState.snapshot = readCaseModalValues();
     caseModalState.isHydrating = false;
     document.getElementById("caseEditSaveBtn").disabled = false;
@@ -2949,6 +3025,7 @@ function initCaseEditModal() {
       caseModalState.isHydrating = false;
       errEl?.classList.add("hidden");
       document.getElementById("caseEditLoading")?.classList.add("hidden");
+      document.getElementById("editCaseRegenerateConfirmBar")?.classList.add("hidden");
       state.caseModalTasks = [];
       const errTask = document.getElementById("editCaseTaskError");
       errTask?.classList.add("hidden");
@@ -3051,6 +3128,72 @@ function initCaseEditModal() {
       showToast("Copied submitter edit link.", "success");
     } catch {
       showToast("Could not copy automatically — please copy from the box.", "error");
+    }
+  });
+
+  const regenBtn = document.getElementById("editCaseRegenerateKeyBtn");
+  const regenConfirmBar = document.getElementById("editCaseRegenerateConfirmBar");
+  const regenConfirmBtn = document.getElementById("editCaseRegenerateConfirmBtn");
+  const regenCancelBtn = document.getElementById("editCaseRegenerateCancelBtn");
+
+  regenBtn?.addEventListener("click", () => {
+    if (!caseModalState.id) return;
+    errEl?.classList.add("hidden");
+    regenConfirmBar?.classList.remove("hidden");
+  });
+
+  regenCancelBtn?.addEventListener("click", () => {
+    regenConfirmBar?.classList.add("hidden");
+  });
+
+  regenConfirmBtn?.addEventListener("click", async () => {
+    const cid = caseModalState.id;
+    if (!cid) return;
+    regenConfirmBtn.disabled = true;
+    const origText = regenConfirmBtn.textContent;
+    regenConfirmBtn.textContent = "Regenerating...";
+    errEl?.classList.add("hidden");
+
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/case/regenerate-edit-key", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ caseId: cid }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      if (data.version !== undefined && data.version !== null) {
+        caseModalState.version = Number(data.version);
+      }
+      const listItem = state.cases.find((item) => Number(item.id) === Number(cid));
+      if (listItem) {
+        listItem.editKey = data.editKey;
+        if (data.version !== undefined && data.version !== null) {
+          listItem.version = Number(data.version);
+        }
+      }
+      const linkInput = document.getElementById("editCaseSubmitterLink");
+      if (linkInput && data.editUrl) linkInput.value = data.editUrl;
+      const copyBtn = document.getElementById("editCaseCopyLinkBtn");
+      if (copyBtn) copyBtn.disabled = false;
+
+      renderCaseModalEditKeyLog(data.editKeyEvents || []);
+      const logDetails = document.getElementById("editCaseEditKeyLogDetails");
+      if (logDetails) logDetails.open = true;
+      regenConfirmBar?.classList.add("hidden");
+      showToast("Regenerated submitter edit link (previous links invalidated).", "success");
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = `Failed to regenerate edit link: ${err.message}`;
+        errEl.classList.remove("hidden");
+      } else {
+        showToast(`Failed to regenerate edit link: ${err.message}`, "error");
+      }
+    } finally {
+      regenConfirmBtn.disabled = false;
+      regenConfirmBtn.textContent = origText;
     }
   });
 
