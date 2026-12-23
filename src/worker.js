@@ -556,7 +556,8 @@ export default {
         } catch {
           return jsonResponse({ error: "Invalid JSON body." }, 400, corsHeaders);
         }
-        const res = await updateTask(env.DB, body);
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await updateTask(env.DB, body, staff.user);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, task: res.task }, 200, corsHeaders);
       }
@@ -571,7 +572,8 @@ export default {
           const body = await request.json().catch(() => ({}));
           targetId = body?.id;
         }
-        const res = await deleteTask(env.DB, targetId);
+        await upsertUserInD1(env.DB, staff.user);
+        const res = await deleteTask(env.DB, targetId, staff.user);
         if (res.error) return jsonResponse({ error: res.error }, res.status || 400, corsHeaders);
         return jsonResponse({ success: true, ...res }, 200, corsHeaders);
       }

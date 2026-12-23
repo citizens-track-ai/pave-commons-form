@@ -3,17 +3,29 @@
  */
 
 import { sanitizeString } from "../utils/sanitize.js";
+import { insertRevisionStatement } from "./activity.js";
 
 export const TASK_STATUSES = ["open", "done", "cancelled"];
 const TASK_STATUS_SET = new Set(TASK_STATUSES);
 
-export const TASK_PRESETS = [
+/**
+ * Controlled ordered list of follow-up task types (single source of truth).
+ */
+export const TASK_TYPES = [
+  "Find contact details",
+  "Triage assessment",
+  "Invite to submit their own case",
+  "Invited to submit",
+  "Await submission",
+  "Complete desk research",
   "Check for evaluation report",
-  "Follow up with contributor",
-  "Look for additional data",
-  "Review for publication",
+  "Peer review",
+  "Completed: Ready to publish",
+  "Low priority: Come back to",
   "Check project progress",
 ];
+
+const TASK_TYPE_SET = new Set(TASK_TYPES);
 
 function getUtcDateString(offsetDays = 0) {
   const d = new Date();
@@ -75,6 +87,7 @@ async function getHydratedTaskById(db, taskId) {
       `SELECT t.*,
               c.project_title AS case_title,
               c.workflow_status AS case_workflow_status,
+              c.version AS case_version,
               u.display_name AS assigned_display_name,
               u.email AS assigned_email,
               u.avatar_url AS assigned_avatar_url
@@ -85,7 +98,16 @@ async function getHydratedTaskById(db, taskId) {
     )
     .bind(Number(taskId))
     .first();
-  return formatTaskRow(row);
+  return row ? { task: formatTaskRow(row), caseVersion: Number(row.case_version || 1) } : null;
+}
+
+function actorFromStaff(staffUser) {
+  return {
+    actorClerkId: staffUser?.id || null,
+    actorName: staffUser?.displayName || staffUser?.email || "Staff User",
+    actorEmail: staffUser?.email || null,
+    actorType: "staff",
+  };
 }
 
 /**
@@ -136,7 +158,6 @@ export async function listTasks(db, { caseId = null, status = "all" } = {}) {
   const res = await stmt.all();
   const list = (res.results || []).map(formatTaskRow);
 
-  // Compute global counts (or case-scoped counts if caseId is specified)
   const countConditions = [];
   const countParams = [];
   if (caseId !== null && caseId !== undefined && caseId !== "") {
@@ -173,7 +194,7 @@ export async function listTasks(db, { caseId = null, status = "all" } = {}) {
       done: Number(countRow?.done_cnt || 0),
       cancelled: Number(countRow?.cancelled_cnt || 0),
     },
-    presets: TASK_PRESETS,
+    taskTypes: TASK_TYPES,
     today,
   };
 }
@@ -186,7 +207,10 @@ export async function createTask(db, body, staffUser) {
 
   const title = sanitizeString(body?.title, 250);
   if (!title) {
-    return { error: "Task title is required.", status: 400 };
+    return { error: "Task type is required.", status: 400 };
+  }
+  if (!TASK_TYPE_SET.has(title)) {
+    return { error: `Invalid task type '${title}'. Choose one of the configured task types.`, status: 400 };
   }
 
   const notes = sanitizeString(body?.notes, 2000) || null;
@@ -195,29 +219,33 @@ export async function createTask(db, body, staffUser) {
     return { error: dueParsed.error, status: 400 };
   }
 
-  const caseRow = await db.prepare("SELECT id FROM cases WHERE id = ?").bind(caseId).first();
+  const caseRow = await db
+    .prepare("SELECT id, version FROM cases WHERE id = ?")
+    .bind(caseId)
+    .first();
   if (!caseRow) {
     return { error: `Case #${caseId} not found.`, status: 404 };
   }
 
   let assignedUserId = null;
+  let assignedUserLabel = "Unassigned";
   if (body?.assignedClerkUserId) {
     const rawUid = sanitizeString(body.assignedClerkUserId, 120);
     if (rawUid) {
       const userRow = await db
-        .prepare("SELECT clerk_user_id FROM users WHERE clerk_user_id = ?")
+        .prepare("SELECT clerk_user_id, display_name, email FROM users WHERE clerk_user_id = ?")
         .bind(rawUid)
         .first();
       if (!userRow) {
         return { error: "Assigned user not found in directory.", status: 400 };
       }
       assignedUserId = userRow.clerk_user_id;
+      assignedUserLabel = userRow.display_name || userRow.email || userRow.clerk_user_id;
     }
   }
 
   const now = new Date().toISOString();
-  const createdById = staffUser?.id || null;
-  const createdByName = staffUser?.displayName || staffUser?.email || "Staff";
+  const actor = actorFromStaff(staffUser);
 
   const ins = await db
     .prepare(
@@ -232,45 +260,94 @@ export async function createTask(db, body, staffUser) {
       notes,
       dueParsed.value,
       assignedUserId,
-      createdById,
-      createdByName,
+      actor.actorClerkId,
+      actor.actorName,
       now,
       now
     )
     .run();
 
   const newId = Number(ins?.meta?.last_row_id);
-  const task = await getHydratedTaskById(db, newId);
-  return { task };
+
+  // Record in case_revisions without incrementing cases.version (avoids false 409 conflicts)
+  await insertRevisionStatement(db, {
+    caseId,
+    caseVersion: Number(caseRow.version || 1),
+    ...actor,
+    action: "TASK_CREATED",
+    changes: [
+      {
+        field: "Task",
+        scope: "tasks",
+        description: `Added task "${title}" (due ${dueParsed.value || "none"}, assigned to ${assignedUserLabel})`,
+        oldValue: null,
+        newValue: {
+          id: newId,
+          title,
+          dueDate: dueParsed.value,
+          assignee: assignedUserLabel,
+          notes,
+        },
+      },
+    ],
+  }).run();
+
+  const hydrated = await getHydratedTaskById(db, newId);
+  return { task: hydrated?.task || null };
 }
 
-export async function updateTask(db, body) {
+export async function updateTask(db, body, staffUser) {
   const taskId = Number(body?.id);
   if (!taskId || isNaN(taskId)) {
     return { error: "Valid task ID is required.", status: 400 };
   }
 
-  const existing = await db.prepare("SELECT * FROM case_tasks WHERE id = ?").bind(taskId).first();
-  if (!existing) {
+  const before = await getHydratedTaskById(db, taskId);
+  if (!before) {
     return { error: "Task not found.", status: 404 };
   }
+  const existing = before.task;
 
   const setClauses = [];
   const params = [];
+  const changes = [];
   const now = new Date().toISOString();
 
   if (body.title !== undefined) {
     const title = sanitizeString(body.title, 250);
     if (!title) {
-      return { error: "Task title cannot be empty.", status: 400 };
+      return { error: "Task type cannot be empty.", status: 400 };
     }
-    setClauses.push("title = ?");
-    params.push(title);
+    if (!TASK_TYPE_SET.has(title)) {
+      return { error: `Invalid task type '${title}'. Choose one of the configured task types.`, status: 400 };
+    }
+    if (title !== existing.title) {
+      setClauses.push("title = ?");
+      params.push(title);
+      changes.push({
+        field: "Task type",
+        scope: "tasks",
+        description: `Changed task #${taskId} type from "${existing.title}" to "${title}"`,
+        oldValue: existing.title,
+        newValue: title,
+      });
+    }
   }
 
   if (body.notes !== undefined) {
-    setClauses.push("notes = ?");
-    params.push(sanitizeString(body.notes, 2000) || null);
+    const nextNotes = sanitizeString(body.notes, 2000) || null;
+    const prevNotes = existing.notes ? existing.notes : null;
+    if (nextNotes !== prevNotes) {
+      setClauses.push("notes = ?");
+      params.push(nextNotes);
+      changes.push({
+        field: "Task notes",
+        scope: "tasks",
+        description: `Updated notes on task "${body.title !== undefined ? sanitizeString(body.title, 250) : existing.title}"`,
+        oldValue: prevNotes,
+        newValue: nextNotes,
+      });
+    }
   }
 
   if (body.dueDate !== undefined) {
@@ -278,25 +355,45 @@ export async function updateTask(db, body) {
     if (dueParsed.error) {
       return { error: dueParsed.error, status: 400 };
     }
-    setClauses.push("due_date = ?");
-    params.push(dueParsed.value);
+    if (dueParsed.value !== existing.dueDate) {
+      setClauses.push("due_date = ?");
+      params.push(dueParsed.value);
+      changes.push({
+        field: "Task due date",
+        scope: "tasks",
+        description: `Changed due date on task "${existing.title}" from ${existing.dueDate || "none"} to ${dueParsed.value || "none"}`,
+        oldValue: existing.dueDate,
+        newValue: dueParsed.value,
+      });
+    }
   }
 
   if (body.assignedClerkUserId !== undefined) {
     const rawUid = sanitizeString(body.assignedClerkUserId || "", 120);
-    if (!rawUid) {
-      setClauses.push("assigned_clerk_user_id = ?");
-      params.push(null);
-    } else {
+    let nextUid = null;
+    let nextLabel = "Unassigned";
+    if (rawUid) {
       const userRow = await db
-        .prepare("SELECT clerk_user_id FROM users WHERE clerk_user_id = ?")
+        .prepare("SELECT clerk_user_id, display_name, email FROM users WHERE clerk_user_id = ?")
         .bind(rawUid)
         .first();
       if (!userRow) {
         return { error: "Assigned user not found in directory.", status: 400 };
       }
+      nextUid = userRow.clerk_user_id;
+      nextLabel = userRow.display_name || userRow.email || userRow.clerk_user_id;
+    }
+    if (nextUid !== existing.assignedClerkUserId) {
+      const prevLabel = existing.assignedUserName || "Unassigned";
       setClauses.push("assigned_clerk_user_id = ?");
-      params.push(userRow.clerk_user_id);
+      params.push(nextUid);
+      changes.push({
+        field: "Task assignee",
+        scope: "tasks",
+        description: `Reassigned task "${existing.title}" from ${prevLabel} to ${nextLabel}`,
+        oldValue: prevLabel,
+        newValue: nextLabel,
+      });
     }
   }
 
@@ -305,43 +402,89 @@ export async function updateTask(db, body) {
     if (!TASK_STATUS_SET.has(nextStatus)) {
       return { error: `Invalid task status '${body.status}'.`, status: 400 };
     }
-    setClauses.push("status = ?");
-    params.push(nextStatus);
-
-    if (nextStatus === "done" && existing.status !== "done") {
-      setClauses.push("completed_at = ?");
-      params.push(now);
-    } else if (nextStatus === "open") {
-      setClauses.push("completed_at = ?");
-      params.push(null);
+    if (nextStatus !== existing.status) {
+      setClauses.push("status = ?");
+      params.push(nextStatus);
+      if (nextStatus === "done") {
+        setClauses.push("completed_at = ?");
+        params.push(now);
+      } else if (nextStatus === "open") {
+        setClauses.push("completed_at = ?");
+        params.push(null);
+      }
+      changes.push({
+        field: "Task status",
+        scope: "tasks",
+        description: `Changed status on task "${existing.title}" from "${existing.status}" to "${nextStatus}"`,
+        oldValue: existing.status,
+        newValue: nextStatus,
+      });
     }
   }
 
   if (setClauses.length === 0) {
-    return { task: await getHydratedTaskById(db, taskId) };
+    return { task: existing };
   }
 
   setClauses.push("updated_at = ?");
   params.push(now);
   params.push(taskId);
 
-  await db
-    .prepare(`UPDATE case_tasks SET ${setClauses.join(", ")} WHERE id = ?`)
-    .bind(...params)
-    .run();
+  const actor = actorFromStaff(staffUser);
+  await db.batch([
+    db.prepare(`UPDATE case_tasks SET ${setClauses.join(", ")} WHERE id = ?`).bind(...params),
+    insertRevisionStatement(db, {
+      caseId: existing.caseId,
+      caseVersion: before.caseVersion,
+      ...actor,
+      action: "TASK_UPDATED",
+      changes,
+    }),
+  ]);
 
-  return { task: await getHydratedTaskById(db, taskId) };
+  const after = await getHydratedTaskById(db, taskId);
+  return { task: after?.task || null };
 }
 
-export async function deleteTask(db, rawId) {
+export async function deleteTask(db, rawId, staffUser) {
   const taskId = Number(rawId);
   if (!taskId || isNaN(taskId)) {
     return { error: "Valid task ID is required.", status: 400 };
   }
 
-  const delRes = await db.prepare("DELETE FROM case_tasks WHERE id = ?").bind(taskId).run();
-  if (!delRes?.meta?.changes) {
+  const before = await getHydratedTaskById(db, taskId);
+  if (!before) {
     return { error: "Task not found.", status: 404 };
   }
-  return { deleted: true, id: taskId };
+
+  const existing = before.task;
+  const actor = actorFromStaff(staffUser);
+
+  await db.batch([
+    db.prepare("DELETE FROM case_tasks WHERE id = ?").bind(taskId),
+    insertRevisionStatement(db, {
+      caseId: existing.caseId,
+      caseVersion: before.caseVersion,
+      ...actor,
+      action: "TASK_DELETED",
+      changes: [
+        {
+          field: "Task",
+          scope: "tasks",
+          description: `Deleted task "${existing.title}"`,
+          oldValue: {
+            id: existing.id,
+            title: existing.title,
+            dueDate: existing.dueDate,
+            status: existing.status,
+            assignee: existing.assignedUserName || "Unassigned",
+            notes: existing.notes || null,
+          },
+          newValue: null,
+        },
+      ],
+    }),
+  ]);
+
+  return { deleted: true, id: taskId, caseId: existing.caseId, title: existing.title };
 }

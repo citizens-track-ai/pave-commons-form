@@ -122,9 +122,8 @@ function isStageComplete(stageId) {
     }
     case "stage-8": {
       const notes = (document.getElementById("researchJournalNotes")?.value || "").trim();
-      const nextActions = getCheckedValues("nextAction");
       const outreach = (document.getElementById("outreachEmail")?.value || "").trim();
-      return notes.length > 0 || nextActions.length > 0 || outreach.length > 0;
+      return notes.length > 0 || outreach.length > 0;
     }
     default:
       return false;
@@ -1610,7 +1609,6 @@ async function checkEditMode() {
       openDrawerBtn?.classList.remove("hidden");
       const rjNotes = document.getElementById("researchJournalNotes");
       if (rjNotes) rjNotes.value = c.researchJournalNotes || "";
-      setCheckedValues("nextAction", c.nextAction);
       const outreachInput = document.getElementById("outreachEmail");
       if (outreachInput) outreachInput.value = c.outreachEmail || "";
       const signOffInput = document.getElementById("caseSignOffLog");
@@ -4096,11 +4094,17 @@ function initJournalAddEntryBtn() {
   });
 }
 
-const STAGE8_TASK_PRESETS = [
+const STAGE8_TASK_TYPES = [
+  "Find contact details",
+  "Triage assessment",
+  "Invite to submit their own case",
+  "Invited to submit",
+  "Await submission",
+  "Complete desk research",
   "Check for evaluation report",
-  "Follow up with contributor",
-  "Look for additional data",
-  "Review for publication",
+  "Peer review",
+  "Completed: Ready to publish",
+  "Low priority: Come back to",
   "Check project progress",
 ];
 
@@ -4174,7 +4178,6 @@ async function loadStage8Tasks() {
                 </div>
               </div>
             </div>
-            <button type="button" class="btn-secondary btn-sm js-s8-task-delete" data-task-id="${t.id}" title="Delete task">&times;</button>
           </div>
         `;
       })
@@ -4185,7 +4188,6 @@ async function loadStage8Tasks() {
 }
 
 function initStage8TasksControls() {
-  const presetsEl = document.getElementById("stage8TaskPresets");
   const titleEl = document.getElementById("stage8TaskTitle");
   const dueEl = document.getElementById("stage8TaskDueDate");
   const assigneeEl = document.getElementById("stage8TaskAssignee");
@@ -4194,15 +4196,13 @@ function initStage8TasksControls() {
   const statusEl = document.getElementById("stage8TaskStatus");
   const listEl = document.getElementById("stage8TasksList");
 
-  if (presetsEl) {
-    presetsEl.innerHTML = STAGE8_TASK_PRESETS.map(
-      (label) => `<button type="button" class="task-preset-chip" data-preset="${escapeHtml(label)}">${escapeHtml(label)}</button>`
-    ).join("");
-    presetsEl.addEventListener("click", (e) => {
-      const chip = e.target.closest(".task-preset-chip");
-      if (!chip || !titleEl) return;
-      titleEl.value = chip.getAttribute("data-preset") || "";
-      titleEl.focus();
+  if (titleEl) {
+    titleEl.innerHTML = `<option value="">Select task type...</option>`;
+    STAGE8_TASK_TYPES.forEach((label) => {
+      const opt = document.createElement("option");
+      opt.value = label;
+      opt.textContent = label;
+      titleEl.appendChild(opt);
     });
   }
 
@@ -4216,7 +4216,7 @@ function initStage8TasksControls() {
     if (!title) {
       if (statusEl) {
         statusEl.className = "stage8-task-status is-error";
-        statusEl.textContent = "Enter a task title first.";
+        statusEl.textContent = "Select a task type first.";
       }
       titleEl.focus();
       return;
@@ -4243,6 +4243,7 @@ function initStage8TasksControls() {
       if (assigneeEl) assigneeEl.value = "";
       if (notesEl) notesEl.value = "";
       await loadStage8Tasks();
+      refreshRevisionDrawerAfterTaskChange();
     } catch (err) {
       if (statusEl) {
         statusEl.className = "stage8-task-status is-error";
@@ -4269,28 +4270,7 @@ function initStage8TasksControls() {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
         await loadStage8Tasks();
-      } catch (err) {
-        if (statusEl) {
-          statusEl.className = "stage8-task-status is-error";
-          statusEl.textContent = err.message;
-        }
-      }
-      return;
-    }
-
-    const delBtn = e.target.closest(".js-s8-task-delete");
-    if (delBtn) {
-      const tid = Number(delBtn.getAttribute("data-task-id"));
-      try {
-        const res = await fetch(`/api/admin/tasks?id=${encodeURIComponent(tid)}`, {
-          method: "DELETE",
-          headers: await getStaffHeaders(),
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || `HTTP ${res.status}`);
-        }
-        await loadStage8Tasks();
+        refreshRevisionDrawerAfterTaskChange();
       } catch (err) {
         if (statusEl) {
           statusEl.className = "stage8-task-status is-error";
@@ -4299,6 +4279,22 @@ function initStage8TasksControls() {
       }
     }
   });
+}
+
+async function refreshRevisionDrawerAfterTaskChange() {
+  if (!state.staffUser || !state.caseId) return;
+  try {
+    const histHeaders = await getStaffHeaders();
+    const r = await fetch(`/api/case/comments?id=${encodeURIComponent(state.caseId)}`, { headers: histHeaders });
+    if (!r.ok) return;
+    const actData = await r.json();
+    if (actData) {
+      state.comments = actData.comments || state.comments;
+      state.revisions = actData.revisions || state.revisions;
+      state.activityWarning = actData.permissionWarning || null;
+      renderDrawerContents();
+    }
+  } catch (_) {}
 }
 
 function updateWorkflowEditLinkUI(caseId, editKey) {
@@ -4924,9 +4920,6 @@ function buildSubmissionPayload(scopes = null) {
     researchJournalNotes: state.staffCanEdit
       ? (document.getElementById("researchJournalNotes")?.value || "").trim()
       : undefined,
-    nextAction: state.staffCanEdit
-      ? getCheckedValues("nextAction")
-      : undefined,
     outreachEmail: state.staffCanEdit
       ? (document.getElementById("outreachEmail")?.value || "").trim()
       : undefined,
@@ -4971,7 +4964,6 @@ const CASE_SCALAR_DIFF_KEYS = [
   "curationDecision",
   "assignedTo",
   "researchJournalNotes",
-  "nextAction",
   "outreachEmail",
   "caseSignOffLog",
 ];
@@ -5058,7 +5050,6 @@ function getScopeSnapshots() {
       curationDecision: p.curationDecision || "",
       assignedTo: p.assignedTo || [],
       researchJournalNotes: p.researchJournalNotes || "",
-      nextAction: p.nextAction || [],
       outreachEmail: p.outreachEmail || "",
       caseSignOffLog: p.caseSignOffLog || "",
     }),

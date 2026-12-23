@@ -30,17 +30,18 @@ const CURATION_OPTIONS = [
   "Do not include",
 ];
 
-const NEXT_ACTION_OPTIONS = [
-  "Invite to submit their own case",
+const TASK_TYPES = [
   "Find contact details",
-  "Complete case study research",
-  "Peer-review",
   "Triage assessment",
+  "Invite to submit their own case",
   "Invited to submit",
   "Await submission",
-  "PAIRS Case to Invite or Write Up",
+  "Complete desk research",
+  "Check for evaluation report",
+  "Peer review",
   "Completed: Ready to publish",
   "Low priority: Come back to",
+  "Check project progress",
 ];
 
 const ORG_TYPE_OPTIONS = [
@@ -76,13 +77,6 @@ const PARTICIPANT_LEARNING_OPTIONS = [
 ];
 
 const VALID_TABS = ["kanban", "cases", "tasks", "organisations", "locations", "participants"];
-const TASK_PRESETS = [
-  "Check for evaluation report",
-  "Follow up with contributor",
-  "Look for additional data",
-  "Review for publication",
-  "Check project progress",
-];
 const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 const state = {
@@ -109,7 +103,7 @@ const state = {
   casesStatusFilter: "all",
   casesAssigneeFilter: "all",
   casesCurationFilter: "all",
-  casesNextActionFilter: "all",
+  casesTasksFilter: "all",
   casesContextFilter: null,
 
   // Organisations
@@ -1485,7 +1479,7 @@ async function fetchAndRenderKanbanData() {
 
     showWorkspace();
     populateAssigneeFilterOptions();
-    populateNextActionFilterOptions();
+    populateTaskTypeSelects();
     populateTaskCaseAndAssigneeSelects();
     applyColumnCollapseStates();
     updateTabCountBadges();
@@ -1639,28 +1633,20 @@ function populateAssigneeFilterOptions() {
   });
 }
 
-function populateNextActionFilterOptions() {
-  const select = document.getElementById("casesNextActionFilter");
-  if (!select) return;
-
-  const actionsSet = new Set();
-  state.cases.forEach((c) => {
-    if (Array.isArray(c.nextAction)) {
-      c.nextAction.forEach((a) => {
-        if (a && String(a).trim()) actionsSet.add(String(a).trim());
-      });
-    }
+function populateTaskTypeSelects() {
+  ["newTaskTitle", "editCaseTaskTitle", "editTaskTitle"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = el.value;
+    el.innerHTML = `<option value="">Select task type...</option>`;
+    TASK_TYPES.forEach((label) => {
+      const opt = document.createElement("option");
+      opt.value = label;
+      opt.textContent = label;
+      el.appendChild(opt);
+    });
+    if (prev && TASK_TYPES.includes(prev)) el.value = prev;
   });
-
-  const sortedActions = Array.from(actionsSet).sort((a, b) => textCollator.compare(a, b));
-  select.innerHTML = `<option value="all">All Actions</option><option value="none">None</option>`;
-  sortedActions.forEach((action) => {
-    const opt = document.createElement("option");
-    opt.value = action;
-    opt.textContent = action;
-    select.appendChild(opt);
-  });
-  select.value = state.casesNextActionFilter;
 }
 
 // ============================================================================
@@ -2010,13 +1996,12 @@ function getFilteredCasesForTable() {
     }
     if (!matchesAssigneeFilter(c, state.casesAssigneeFilter)) return false;
     if (!matchesCurationFilter(c, state.casesCurationFilter)) return false;
-    if (state.casesNextActionFilter !== "all") {
-      const actions = Array.isArray(c.nextAction) ? c.nextAction : [];
-      if (state.casesNextActionFilter === "none") {
-        if (actions.length > 0) return false;
-      } else if (!actions.includes(state.casesNextActionFilter)) {
-        return false;
-      }
+    if (state.casesTasksFilter !== "all") {
+      const openCnt = Number(c.openTasksCount || 0);
+      const overdueCnt = Number(c.overdueTasksCount || 0);
+      if (state.casesTasksFilter === "has-open" && openCnt === 0) return false;
+      if (state.casesTasksFilter === "has-overdue" && overdueCnt === 0) return false;
+      if (state.casesTasksFilter === "none" && openCnt > 0) return false;
     }
     return true;
   });
@@ -2042,7 +2027,7 @@ function renderCasesTable() {
     state.casesStatusFilter !== "all" ||
     state.casesAssigneeFilter !== "all" ||
     state.casesCurationFilter !== "all" ||
-    state.casesNextActionFilter !== "all";
+    state.casesTasksFilter !== "all";
 
   if (statsBadge) {
     if (state.isLoading && total === 0) statsBadge.textContent = "Loading cases...";
@@ -2073,20 +2058,13 @@ function renderCasesTable() {
 
       const leadOrgs = Array.isArray(c.leadOrganisations) ? c.leadOrganisations : [];
       const leadOrgsText = leadOrgs.join(", ");
-      const nextActions = Array.isArray(c.nextAction) ? c.nextAction : [];
       const openTaskCnt = Number(c.openTasksCount || 0);
       const overdueTaskCnt = Number(c.overdueTasksCount || 0);
-      const taskMiniHtml =
+      const tasksCellHtml =
         overdueTaskCnt > 0
-          ? `<span class="card-task-badge is-overdue" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">⏰ ${overdueTaskCnt} overdue</span>`
+          ? `<span class="card-task-badge is-overdue" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">⏰ ${overdueTaskCnt} overdue (${openTaskCnt} open)</span>`
           : openTaskCnt > 0
-          ? `<span class="card-task-badge" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">📋 ${openTaskCnt}</span>`
-          : "";
-      const nextActionsHtml =
-        nextActions.length > 0 || taskMiniHtml
-          ? `<div class="table-tag-list">${taskMiniHtml}${nextActions
-              .map((a) => `<span class="table-mini-tag">${escapeHtml(a)}</span>`)
-              .join("")}</div>`
+          ? `<span class="card-task-badge" title="Next due: ${escapeHtml(c.nextTaskDueDate || "—")}">📋 ${openTaskCnt} open${c.nextTaskDueDate ? ` · ${escapeHtml(c.nextTaskDueDate)}` : ""}</span>`
           : `<span class="muted-dash">&ndash;</span>`;
 
       const pCount = Number(c.participantsCount || 0);
@@ -2137,8 +2115,8 @@ function renderCasesTable() {
                 : `<span class="muted-dash">&ndash;</span>`
             }
           </td>
-          <td class="col-next-action" data-value="${escapeHtml(nextActions.join(", "))}">
-            ${nextActionsHtml}
+          <td class="col-next-action" data-value="${openTaskCnt}">
+            ${tasksCellHtml}
           </td>
           <td class="col-counts" data-value="${totalContent}">
             <span class="table-counts-badge" title="${pCount} participants, ${rCount} resources, ${mCount} messages">${pCount}P · ${rCount}R · ${mCount}M</span>
@@ -2165,7 +2143,7 @@ function initCasesTableEvents() {
   const statusSelect = document.getElementById("casesStatusFilter");
   const assigneeSelect = document.getElementById("casesAssigneeFilter");
   const curationSelect = document.getElementById("casesCurationFilter");
-  const nextActionSelect = document.getElementById("casesNextActionFilter");
+  const tasksFilterSelect = document.getElementById("casesTasksFilter");
   const resetBtn = document.getElementById("casesResetFiltersBtn");
   const tbody = document.getElementById("casesTableBody");
 
@@ -2193,8 +2171,8 @@ function initCasesTableEvents() {
     state.casesCurationFilter = e.target.value;
     renderCasesTable();
   });
-  nextActionSelect?.addEventListener("change", (e) => {
-    state.casesNextActionFilter = e.target.value;
+  tasksFilterSelect?.addEventListener("change", (e) => {
+    state.casesTasksFilter = e.target.value;
     renderCasesTable();
   });
   resetBtn?.addEventListener("click", () => {
@@ -2202,14 +2180,14 @@ function initCasesTableEvents() {
     state.casesStatusFilter = "all";
     state.casesAssigneeFilter = "all";
     state.casesCurationFilter = "all";
-    state.casesNextActionFilter = "all";
+    state.casesTasksFilter = "all";
     state.casesContextFilter = null;
     if (searchInput) searchInput.value = "";
     clearBtn?.classList.add("hidden");
     if (statusSelect) statusSelect.value = "all";
     if (assigneeSelect) assigneeSelect.value = "all";
     if (curationSelect) curationSelect.value = "all";
-    if (nextActionSelect) nextActionSelect.value = "all";
+    if (tasksFilterSelect) tasksFilterSelect.value = "all";
     renderCasesTable();
   });
 
@@ -2809,11 +2787,6 @@ function readCaseModalValues() {
   )
     .map((el) => el.value)
     .sort();
-  const checkedActions = Array.from(
-    document.querySelectorAll('#editCaseNextActions input[type="checkbox"]:checked')
-  )
-    .map((el) => el.value)
-    .sort();
   return {
     projectTitle: document.getElementById("editCaseTitle")?.value.trim() || "",
     projectUrl: document.getElementById("editCaseUrl")?.value.trim() || "",
@@ -2826,7 +2799,6 @@ function readCaseModalValues() {
     outreachEmail: document.getElementById("editCaseOutreachEmail")?.value.trim() || "",
     researchJournalNotes: document.getElementById("editCaseJournal")?.value || "",
     assignedTo: checkedAssignees,
-    nextAction: checkedActions,
   };
 }
 
@@ -2892,16 +2864,6 @@ function populateCaseModalControls(caseData) {
           })
           .join("")
       : `<span class="dialog-meta-note">No assignable users loaded.</span>`;
-
-  // Next Action pills
-  const activeActions = new Set(Array.isArray(caseData.nextAction) ? caseData.nextAction : []);
-  const allActions = [...new Set([...NEXT_ACTION_OPTIONS, ...activeActions])];
-  document.getElementById("editCaseNextActions").innerHTML = allActions
-    .map((a) => {
-      const checked = activeActions.has(a) ? "checked" : "";
-      return `<label class="org-type-pill"><input type="checkbox" value="${escapeHtml(a)}" ${checked}><span>${escapeHtml(a)}</span></label>`;
-    })
-    .join("");
 
   // Submitter Edit Link
   const editLinkRow = document.getElementById("editCaseEditLinkRow");
@@ -2992,13 +2954,12 @@ function initCaseEditModal() {
     },
   });
 
-  renderTaskPresetChips(document.getElementById("editCaseTaskPresets"), "editCaseTaskTitle");
-
   document.getElementById("editCaseTaskAddBtn")?.addEventListener("click", async () => {
     const cid = caseModalState.id;
     const titleEl = document.getElementById("editCaseTaskTitle");
     const dueEl = document.getElementById("editCaseTaskDueDate");
     const assigneeEl = document.getElementById("editCaseTaskAssignee");
+    const notesEl = document.getElementById("editCaseTaskNotes");
     const errTask = document.getElementById("editCaseTaskError");
     if (!cid || !titleEl) return;
 
@@ -3006,7 +2967,7 @@ function initCaseEditModal() {
     errTask?.classList.add("hidden");
     if (!title) {
       if (errTask) {
-        errTask.textContent = "Enter a task title first.";
+        errTask.textContent = "Select a task type first.";
         errTask.classList.remove("hidden");
       }
       titleEl.focus();
@@ -3025,6 +2986,7 @@ function initCaseEditModal() {
           title,
           dueDate: dueEl?.value || null,
           assignedClerkUserId: assigneeEl?.value || null,
+          notes: notesEl?.value.trim() || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -3033,6 +2995,7 @@ function initCaseEditModal() {
       titleEl.value = "";
       if (dueEl) dueEl.value = "";
       if (assigneeEl) assigneeEl.value = "";
+      if (notesEl) notesEl.value = "";
       await Promise.all([loadCaseModalTasks(cid, caseModalState.requestToken), loadTasksData({ silent: true })]);
       showToast("Added follow-up task.", "success");
     } catch (err) {
@@ -3054,10 +3017,11 @@ function initCaseEditModal() {
       await toggleTaskStatus(tid, nextStatus, { caseId: cid, token: caseModalState.requestToken });
       return;
     }
-    const delBtn = e.target.closest(".js-case-task-delete");
-    if (delBtn && cid) {
-      const tid = Number(delBtn.getAttribute("data-task-id"));
-      await deleteTaskById(tid, { caseId: cid, token: caseModalState.requestToken });
+    const editBtn = e.target.closest(".js-case-task-open-edit");
+    if (editBtn) {
+      const tid = Number(editBtn.getAttribute("data-task-id"));
+      if (!state.tasksLoaded) await loadTasksData({ silent: true });
+      openTaskEditModal(tid);
     }
   });
 
@@ -3141,10 +3105,6 @@ function initCaseEditModal() {
       payload.curationDecision = curr.curationDecision || null;
       changedCount++;
     }
-    if (JSON.stringify(curr.nextAction) !== JSON.stringify(snap.nextAction)) {
-      payload.nextAction = curr.nextAction;
-      changedCount++;
-    }
     if (JSON.stringify(curr.assignedTo) !== JSON.stringify(snap.assignedTo)) {
       payload.assignedTo = curr.assignedTo;
       changedCount++;
@@ -3186,7 +3146,6 @@ function initCaseEditModal() {
         target.workflowStatus = curr.workflowStatus || target.workflowStatus;
         if (state.isCurator) target.curationDecision = curr.curationDecision || null;
         target.outreachEmail = curr.outreachEmail || null;
-        target.nextAction = curr.nextAction;
         const users = getSortedAssignableUsers();
         target.assignedTo = curr.assignedTo
           .map((id) => users.find((u) => u.id === id))
@@ -3196,7 +3155,6 @@ function initCaseEditModal() {
         target.updatedByName = state.currentUser?.displayName || state.currentUser?.email || target.updatedByName;
       }
 
-      populateNextActionFilterOptions();
       renderKanbanBoard();
       renderCasesTable();
       const savedId = caseModalState.id;
@@ -4804,10 +4762,47 @@ function formatDuePillHtml(task) {
   return `<span class="task-due-pill">${escapeHtml(task.dueDate)}</span>`;
 }
 
+function countClosedTasksMatchingFilters() {
+  const query = (state.tasksSearch || "").trim().toLowerCase();
+  const myId = state.currentUser?.id || "";
+
+  return state.tasks.filter((t) => {
+    if (t.status === "open") return false;
+    if (state.tasksAssigneeFilter === "me") {
+      if (!myId || t.assignedClerkUserId !== myId) return false;
+    } else if (state.tasksAssigneeFilter === "unassigned") {
+      if (t.assignedClerkUserId) return false;
+    } else if (state.tasksAssigneeFilter !== "all") {
+      if (t.assignedClerkUserId !== state.tasksAssigneeFilter && t.assignedUserEmail !== state.tasksAssigneeFilter) {
+        return false;
+      }
+    }
+    if (query) {
+      const hit =
+        (t.title || "").toLowerCase().includes(query) ||
+        (t.notes || "").toLowerCase().includes(query) ||
+        (t.caseTitle || "").toLowerCase().includes(query) ||
+        String(t.caseId).includes(query) ||
+        (t.assignedUserName || "").toLowerCase().includes(query);
+      if (!hit) return false;
+    }
+    return true;
+  }).length;
+}
+
 function buildTaskRowHtml(t) {
   const isDone = t.status === "done";
   const nextStatus = isDone ? "open" : "done";
-  const assigneeLabel = t.assignedUserName || "Unassigned";
+  const users = getSortedAssignableUsers();
+  const assigneeOptions = [
+    `<option value="">Unassigned</option>`,
+    ...users
+      .filter((u) => u.id)
+      .map(
+        (u) =>
+          `<option value="${escapeHtml(u.id)}" ${t.assignedClerkUserId === u.id ? "selected" : ""}>${escapeHtml(u.displayName || u.email || u.id)}</option>`
+      ),
+  ].join("");
   return `
     <div class="task-row-item ${isDone ? "is-done" : ""}" data-task-id="${t.id}">
       <div class="task-row-left">
@@ -4827,7 +4822,9 @@ function buildTaskRowHtml(t) {
       </div>
       <div class="task-row-right">
         ${formatDuePillHtml(t)}
-        <span class="dialog-usage-sub">👤 ${escapeHtml(assigneeLabel)}</span>
+        <select class="task-inline-assignee-select" data-task-id="${t.id}" data-prev-assignee="${escapeHtml(t.assignedClerkUserId || "")}" aria-label="Assignee for task ${t.id}">
+          ${assigneeOptions}
+        </select>
         <button type="button" class="btn-row-action js-edit-task" data-task-id="${t.id}">Edit</button>
       </div>
     </div>
@@ -4845,12 +4842,18 @@ function renderTasksPanel() {
     statsBadge.textContent = `${c.open || 0} open · ${c.overdue || 0} overdue`;
   }
 
+  const closedCount = state.tasksStatusFilter === "open" ? countClosedTasksMatchingFilters() : 0;
+  const closedFooterHtml =
+    closedCount > 0
+      ? `<button type="button" class="tasks-closed-toggle-bar js-show-all-tasks">${closedCount} closed task${closedCount === 1 ? "" : "s"} &mdash; Show all tasks</button>`
+      : "";
+
   if (filtered.length === 0) {
     container.innerHTML = `<p class="table-empty-cell">${
       state.tasks.length === 0
         ? "No follow-up tasks yet. Click '+ New Task' to add a dated review task."
         : "No tasks match the current filters."
-    }</p>`;
+    }</p>${closedFooterHtml}`;
     return;
   }
 
@@ -4870,10 +4873,11 @@ function renderTasksPanel() {
     else groups[2].items.push(t);
   });
 
-  container.innerHTML = groups
-    .filter((g) => g.items.length > 0)
-    .map(
-      (g) => `
+  container.innerHTML =
+    groups
+      .filter((g) => g.items.length > 0)
+      .map(
+        (g) => `
       <section class="tasks-group-card ${g.cls}">
         <div class="tasks-group-header">
           <span>${escapeHtml(g.title)}</span>
@@ -4884,8 +4888,8 @@ function renderTasksPanel() {
         </div>
       </section>
     `
-    )
-    .join("");
+      )
+      .join("") + closedFooterHtml;
 }
 
 async function toggleTaskStatus(taskId, nextStatus, caseCtx = null) {
@@ -4961,14 +4965,13 @@ async function loadCaseModalTasks(caseId, token) {
                 data-task-id="${t.id}" data-next-status="${nextStatus}"
                 aria-label="${isDone ? "Reopen task" : "Mark complete"}">${isDone ? "✓" : ""}</button>
               <div class="task-row-body">
-                <span class="case-task-mini-title">${escapeHtml(t.title)}</span>
+                <button type="button" class="dialog-usage-item-btn case-task-mini-title js-case-task-open-edit" data-task-id="${t.id}">${escapeHtml(t.title)}</button>
                 <div class="task-row-case-meta">
                   ${formatDuePillHtml(t)}
                   <span class="dialog-usage-sub">👤 ${escapeHtml(t.assignedUserName || "Unassigned")}</span>
                 </div>
               </div>
             </div>
-            <button type="button" class="btn-row-action js-case-task-delete" data-task-id="${t.id}" title="Delete task">&times;</button>
           </div>
         `;
       })
@@ -4988,7 +4991,7 @@ function initTasksPanelEvents() {
   const createForm = document.getElementById("tasksCreateForm");
   const errEl = document.getElementById("newTaskError");
 
-  renderTaskPresetChips(document.getElementById("newTaskPresets"), "newTaskTitle");
+  populateTaskTypeSelects();
 
   searchInput?.addEventListener("input", (e) => {
     state.tasksSearch = e.target.value;
@@ -5011,6 +5014,7 @@ function initTasksPanelEvents() {
     renderTasksPanel();
   });
   document.getElementById("tasksAddToggleBtn")?.addEventListener("click", () => {
+    populateTaskTypeSelects();
     populateTaskCaseAndAssigneeSelects();
     createPanel?.classList.toggle("hidden");
     if (createPanel && !createPanel.classList.contains("hidden")) {
@@ -5071,6 +5075,13 @@ function initTasksPanelEvents() {
   });
 
   document.getElementById("tasksGroupedList")?.addEventListener("click", (e) => {
+    const showAllBtn = e.target.closest(".js-show-all-tasks");
+    if (showAllBtn) {
+      state.tasksStatusFilter = "all";
+      if (statusSelect) statusSelect.value = "all";
+      renderTasksPanel();
+      return;
+    }
     const toggleBtn = e.target.closest(".js-toggle-task-done");
     if (toggleBtn) {
       toggleTaskStatus(Number(toggleBtn.getAttribute("data-task-id")), toggleBtn.getAttribute("data-next-status"));
@@ -5084,6 +5095,32 @@ function initTasksPanelEvents() {
     const editBtn = e.target.closest(".js-edit-task");
     if (editBtn) {
       openTaskEditModal(Number(editBtn.getAttribute("data-task-id")));
+    }
+  });
+
+  document.getElementById("tasksGroupedList")?.addEventListener("change", async (e) => {
+    const sel = e.target.closest(".task-inline-assignee-select");
+    if (!sel) return;
+    const tid = Number(sel.getAttribute("data-task-id"));
+    const prevVal = sel.getAttribute("data-prev-assignee") || "";
+    const nextVal = sel.value || null;
+    sel.disabled = true;
+    try {
+      const headers = await window.PaveAuth.getAuthHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/admin/tasks", {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ id: tid, assignedClerkUserId: nextVal }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      await loadTasksData({ silent: true });
+      showToast("Updated task assignee.", "success");
+    } catch (err) {
+      sel.value = prevVal;
+      showToast(`Failed to update assignee: ${err.message}`, "error");
+    } finally {
+      sel.disabled = false;
     }
   });
 }
@@ -5107,6 +5144,7 @@ function openTaskEditModal(taskId) {
   const t = state.tasks.find((item) => Number(item.id) === Number(taskId));
   if (!t) return;
 
+  populateTaskTypeSelects();
   populateTaskCaseAndAssigneeSelects();
   taskModalState.id = t.id;
   document.getElementById("taskEditIdBadge").textContent = `#${t.id}`;
