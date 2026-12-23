@@ -663,6 +663,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   initMethodImageManager();
   initRichTextEditors();
   initJournalAddEntryBtn();
+  initStage8TasksControls();
   initWorkflowEditLinkControls();
   initMessagesManager();
   initStaffAuthAndDrawer();
@@ -973,6 +974,19 @@ function populateAssignedToSelect() {
   }
 
   assignedSelect.value = selectedId;
+
+  const taskAssigneeSelect = document.getElementById("stage8TaskAssignee");
+  if (taskAssigneeSelect) {
+    const prevTaskAssignee = taskAssigneeSelect.value;
+    taskAssigneeSelect.innerHTML = `<option value="">Unassigned</option>`;
+    for (const u of userMap.values()) {
+      const opt = document.createElement("option");
+      opt.value = u.id;
+      opt.textContent = u.displayName || u.email || u.id;
+      taskAssigneeSelect.appendChild(opt);
+    }
+    if (prevTaskAssignee) taskAssigneeSelect.value = prevTaskAssignee;
+  }
 }
 
 function updateStaffAuthUI() {
@@ -1614,6 +1628,7 @@ async function checkEditMode() {
       renderStaffOrganisationsTable();
       renderStaffLocationsList();
       renderMethodImageUI();
+      loadStage8Tasks();
       startPresenceHeartbeat();
     } else {
       stopPresenceHeartbeat();
@@ -4078,6 +4093,211 @@ function initJournalAddEntryBtn() {
     textarea.focus();
     textarea.setSelectionRange(cursorPosition, cursorPosition);
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const STAGE8_TASK_PRESETS = [
+  "Check for evaluation report",
+  "Follow up with contributor",
+  "Look for additional data",
+  "Review for publication",
+  "Check project progress",
+];
+
+function renderStage8TaskDuePill(task, today) {
+  if (!task.dueDate) return `<span class="stage8-due-pill">No date</span>`;
+  const weekEndDate = new Date(`${today}T00:00:00Z`);
+  weekEndDate.setUTCDate(weekEndDate.getUTCDate() + 7);
+  const weekEnd = weekEndDate.toISOString().slice(0, 10);
+  if (task.status === "open" && task.dueDate < today) {
+    return `<span class="stage8-due-pill is-overdue">Overdue · ${escapeHtml(task.dueDate)}</span>`;
+  }
+  if (task.status === "open" && task.dueDate <= weekEnd) {
+    return `<span class="stage8-due-pill is-due-soon">Due ${escapeHtml(task.dueDate)}</span>`;
+  }
+  return `<span class="stage8-due-pill">${escapeHtml(task.dueDate)}</span>`;
+}
+
+async function loadStage8Tasks() {
+  const unsavedNote = document.getElementById("stage8TasksUnsavedNote");
+  const composer = document.getElementById("stage8TasksComposer");
+  const listEl = document.getElementById("stage8TasksList");
+  const summaryEl = document.getElementById("stage8TasksSummary");
+  if (!listEl) return;
+
+  if (!state.staffUser || !state.caseId) {
+    unsavedNote?.classList.remove("hidden");
+    composer?.classList.add("hidden");
+    listEl.innerHTML = "";
+    if (summaryEl) summaryEl.textContent = "";
+    return;
+  }
+
+  unsavedNote?.classList.add("hidden");
+  composer?.classList.remove("hidden");
+
+  try {
+    const headers = await getStaffHeaders();
+    const res = await fetch(`/api/admin/tasks?caseId=${encodeURIComponent(state.caseId)}`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+    const list = Array.isArray(data.list) ? data.list : [];
+    const today = data.today || new Date().toISOString().slice(0, 10);
+    const openCnt = Number(data.counts?.open || 0);
+    const overdueCnt = Number(data.counts?.overdue || 0);
+    if (summaryEl) {
+      summaryEl.textContent = overdueCnt > 0 ? `${openCnt} open · ${overdueCnt} overdue` : `${openCnt} open`;
+    }
+
+    if (list.length === 0) {
+      listEl.innerHTML = `<p class="empty-note" style="margin:0;">No follow-up tasks yet for this case.</p>`;
+      return;
+    }
+
+    listEl.innerHTML = list
+      .map((t) => {
+        const isDone = t.status === "done";
+        const nextStatus = isDone ? "open" : "done";
+        return `
+          <div class="stage8-task-item ${isDone ? "is-done" : ""}">
+            <div class="stage8-task-left">
+              <button type="button" class="stage8-task-toggle ${isDone ? "is-checked" : ""} js-s8-task-toggle"
+                data-task-id="${t.id}" data-next-status="${nextStatus}"
+                aria-label="${isDone ? "Reopen task" : "Mark complete"}">${isDone ? "✓" : ""}</button>
+              <div>
+                <div class="stage8-task-title"><strong>${escapeHtml(t.title)}</strong></div>
+                ${t.notes ? `<div style="font-size:0.78rem;color:#475569;">${escapeHtml(t.notes)}</div>` : ""}
+                <div class="stage8-task-meta">
+                  ${renderStage8TaskDuePill(t, today)}
+                  <span>👤 ${escapeHtml(t.assignedUserName || "Unassigned")}</span>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn-secondary btn-sm js-s8-task-delete" data-task-id="${t.id}" title="Delete task">&times;</button>
+          </div>
+        `;
+      })
+      .join("");
+  } catch (err) {
+    listEl.innerHTML = `<p class="empty-note" style="margin:0;color:#b91c1c;">Failed to load tasks: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function initStage8TasksControls() {
+  const presetsEl = document.getElementById("stage8TaskPresets");
+  const titleEl = document.getElementById("stage8TaskTitle");
+  const dueEl = document.getElementById("stage8TaskDueDate");
+  const assigneeEl = document.getElementById("stage8TaskAssignee");
+  const notesEl = document.getElementById("stage8TaskNotes");
+  const addBtn = document.getElementById("stage8TaskAddBtn");
+  const statusEl = document.getElementById("stage8TaskStatus");
+  const listEl = document.getElementById("stage8TasksList");
+
+  if (presetsEl) {
+    presetsEl.innerHTML = STAGE8_TASK_PRESETS.map(
+      (label) => `<button type="button" class="task-preset-chip" data-preset="${escapeHtml(label)}">${escapeHtml(label)}</button>`
+    ).join("");
+    presetsEl.addEventListener("click", (e) => {
+      const chip = e.target.closest(".task-preset-chip");
+      if (!chip || !titleEl) return;
+      titleEl.value = chip.getAttribute("data-preset") || "";
+      titleEl.focus();
+    });
+  }
+
+  addBtn?.addEventListener("click", async () => {
+    if (!state.caseId || !titleEl) return;
+    const title = titleEl.value.trim();
+    if (statusEl) {
+      statusEl.className = "stage8-task-status";
+      statusEl.textContent = "";
+    }
+    if (!title) {
+      if (statusEl) {
+        statusEl.className = "stage8-task-status is-error";
+        statusEl.textContent = "Enter a task title first.";
+      }
+      titleEl.focus();
+      return;
+    }
+
+    addBtn.disabled = true;
+    try {
+      const res = await fetch("/api/admin/tasks", {
+        method: "POST",
+        headers: await getStaffHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          caseId: Number(state.caseId),
+          title,
+          dueDate: dueEl?.value || null,
+          assignedClerkUserId: assigneeEl?.value || null,
+          notes: notesEl?.value.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      titleEl.value = "";
+      if (dueEl) dueEl.value = "";
+      if (assigneeEl) assigneeEl.value = "";
+      if (notesEl) notesEl.value = "";
+      await loadStage8Tasks();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.className = "stage8-task-status is-error";
+        statusEl.textContent = err.message;
+      }
+    } finally {
+      addBtn.disabled = false;
+    }
+  });
+
+  listEl?.addEventListener("click", async (e) => {
+    const toggleBtn = e.target.closest(".js-s8-task-toggle");
+    if (toggleBtn) {
+      const tid = Number(toggleBtn.getAttribute("data-task-id"));
+      const nextStatus = toggleBtn.getAttribute("data-next-status");
+      try {
+        const res = await fetch("/api/admin/tasks", {
+          method: "PATCH",
+          headers: await getStaffHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ id: tid, status: nextStatus }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        await loadStage8Tasks();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.className = "stage8-task-status is-error";
+          statusEl.textContent = err.message;
+        }
+      }
+      return;
+    }
+
+    const delBtn = e.target.closest(".js-s8-task-delete");
+    if (delBtn) {
+      const tid = Number(delBtn.getAttribute("data-task-id"));
+      try {
+        const res = await fetch(`/api/admin/tasks?id=${encodeURIComponent(tid)}`, {
+          method: "DELETE",
+          headers: await getStaffHeaders(),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        await loadStage8Tasks();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.className = "stage8-task-status is-error";
+          statusEl.textContent = err.message;
+        }
+      }
+    }
   });
 }
 

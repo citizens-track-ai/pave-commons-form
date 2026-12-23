@@ -80,6 +80,10 @@
             tabindex="-1" class="admin-tab">
             Cases Table <span class="tab-count-badge" id="tabCountCases">0</span>
           </button>
+          <button type="button" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false"
+            tabindex="-1" class="admin-tab">
+            Tasks <span class="tab-count-badge" id="tabCountTasks">&ndash;</span>
+          </button>
           <button type="button" role="tab" id="tab-organisations" aria-controls="panel-organisations"
             aria-selected="false" tabindex="-1" class="admin-tab">
             Organisations <span class="tab-count-badge" id="tabCountOrgs">&ndash;</span>
@@ -423,6 +427,94 @@
                 <tr><td colspan="10" class="table-empty-cell">Loading cases...</td></tr>
               </tbody>
             </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- PANEL 2B: TASKS & CASE REVIEW DATES (Issue #5)                   -->
+      <!-- ================================================================ -->
+      <div id="panel-tasks" role="tabpanel" aria-labelledby="tab-tasks" class="admin-tabpanel" hidden>
+        <section class="kanban-toolbar" aria-label="Tasks filters and controls">
+          <div class="toolbar-filter-group">
+            <div class="toolbar-search-wrapper">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input type="search" id="tasksSearchInput" class="kanban-search-input"
+                placeholder="Search task, case title, ID, or notes..." aria-label="Search tasks" />
+              <button type="button" id="tasksSearchClearBtn" class="search-clear-btn hidden" aria-label="Clear tasks search">&times;</button>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="tasksStatusFilter">View:</label>
+              <select id="tasksStatusFilter" class="kanban-select">
+                <option value="open" selected>Open Tasks</option>
+                <option value="overdue">Overdue Only</option>
+                <option value="due-soon">Due Within 7 Days</option>
+                <option value="done">Completed</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="all">All Tasks</option>
+              </select>
+            </div>
+
+            <div class="toolbar-control-item">
+              <label for="tasksAssigneeFilter">Assigned to:</label>
+              <select id="tasksAssigneeFilter" class="kanban-select">
+                <option value="all">All Assignees</option>
+                <option value="me">👤 Assigned to Me</option>
+                <option value="unassigned">Unassigned</option>
+                <optgroup id="tasksAssigneeOptGroup" label="Team Members"></optgroup>
+              </select>
+            </div>
+          </div>
+
+          <div class="toolbar-actions-group">
+            <span id="tasksStatsBadge" class="kanban-stats-pill" aria-live="polite">Open tab to load</span>
+            <button type="button" id="tasksAddToggleBtn" class="btn-toolbar-primary">+ New Task</button>
+            <button type="button" id="tasksRefreshBtn" class="btn-toolbar-secondary">↻ Refresh</button>
+          </div>
+        </section>
+
+        <!-- Collapsible Inline Add Task Form -->
+        <section id="tasksCreatePanel" class="inline-create-panel hidden" aria-label="Add new follow-up task">
+          <form id="tasksCreateForm" class="inline-create-form">
+            <div class="create-form-grid">
+              <div class="create-field">
+                <label for="newTaskCaseSelect">Case *</label>
+                <select id="newTaskCaseSelect" class="table-inline-select" required>
+                  <option value="">Select a case...</option>
+                </select>
+              </div>
+              <div class="create-field">
+                <label for="newTaskDueDate">Review / Due Date</label>
+                <input type="date" id="newTaskDueDate" class="table-inline-input" />
+              </div>
+              <div class="create-field">
+                <label for="newTaskAssignee">Assignee</label>
+                <select id="newTaskAssignee" class="table-inline-select">
+                  <option value="">Unassigned</option>
+                </select>
+              </div>
+              <div class="create-field create-field-wide">
+                <label for="newTaskTitle">Task *</label>
+                <input type="text" id="newTaskTitle" class="table-inline-input" required placeholder="e.g. Check for evaluation report" />
+                <div id="newTaskPresets" class="task-preset-chips"></div>
+              </div>
+              <div class="create-field create-field-wide">
+                <label for="newTaskNotes">Notes</label>
+                <input type="text" id="newTaskNotes" class="table-inline-input" placeholder="Optional context or link to check..." />
+              </div>
+            </div>
+            <div class="create-form-actions">
+              <span id="newTaskError" class="inline-error-text hidden"></span>
+              <button type="button" id="newTaskCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+              <button type="submit" id="newTaskSubmitBtn" class="btn-toolbar-primary">Create Task</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="admin-table-section">
+          <div id="tasksGroupedList" class="tasks-grouped-container">
+            <p class="table-empty-cell">Open this tab to load follow-up tasks.</p>
           </div>
         </section>
       </div>
@@ -828,6 +920,28 @@
             <div id="editCaseNextActions" class="org-type-pills dialog-pills"></div>
           </div>
 
+          <section class="dialog-usage-section" id="editCaseTasksSection" aria-label="Follow-up tasks and review dates">
+            <div class="dialog-usage-header">
+              <span class="dialog-usage-title">Follow-up Tasks &amp; Review Dates</span>
+              <span id="editCaseTasksCount" class="dialog-usage-sub">0 open</span>
+            </div>
+            <div id="editCaseTasksList" class="case-tasks-mini-list">
+              <p class="dialog-usage-empty">Loading tasks...</p>
+            </div>
+            <div class="case-task-quick-add">
+              <div id="editCaseTaskPresets" class="task-preset-chips"></div>
+              <div class="case-task-quick-row">
+                <input type="text" id="editCaseTaskTitle" class="table-inline-input" placeholder="Add follow-up task (e.g. Check for evaluation report)..." />
+                <input type="date" id="editCaseTaskDueDate" class="table-inline-input case-task-date-input" aria-label="Due date" />
+                <select id="editCaseTaskAssignee" class="table-inline-select case-task-assignee-select" aria-label="Task assignee">
+                  <option value="">Unassigned</option>
+                </select>
+                <button type="button" id="editCaseTaskAddBtn" class="btn-row-action">+ Add</button>
+              </div>
+              <span id="editCaseTaskError" class="inline-error-text hidden"></span>
+            </div>
+          </section>
+
           <div class="dialog-field">
             <label for="editCaseOutreachEmail">Outreach E-mail</label>
             <input type="email" id="editCaseOutreachEmail" name="outreachEmail" class="table-inline-input" placeholder="contact@example.org" />
@@ -1204,6 +1318,88 @@
               aria-describedby="partEditDirtyMsg">Discard changes</button>
             <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
             <button type="submit" id="partEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- ================================================================== -->
+    <!-- Native Modal Dialog 6: Edit Follow-up Task                         -->
+    <!-- ================================================================== -->
+    <dialog id="taskEditDialog" class="admin-edit-dialog" closedby="any"
+      aria-labelledby="taskEditDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <h1 id="taskEditDialogTitle" class="dialog-heading">Edit Task</h1>
+          <span id="taskEditIdBadge" class="card-id-badge"></span>
+        </div>
+        <button type="button" class="dialog-close-btn js-dialog-close" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <form id="taskEditForm" class="dialog-form" novalidate>
+        <div class="dialog-body">
+          <div id="taskEditError" class="dialog-banner is-error hidden" role="alert"></div>
+
+          <div class="dialog-field">
+            <span class="dialog-field-label">Case</span>
+            <p id="taskEditCaseLink" class="task-edit-case-label">&ndash;</p>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editTaskTitle">Task <span aria-hidden="true">*</span></label>
+            <input type="text" id="editTaskTitle" name="title" class="table-inline-input" required autofocus />
+          </div>
+
+          <div class="dialog-field-row dialog-field-row-3">
+            <div class="dialog-field">
+              <label for="editTaskDueDate">Review / Due Date</label>
+              <input type="date" id="editTaskDueDate" name="dueDate" class="table-inline-input" />
+            </div>
+            <div class="dialog-field">
+              <label for="editTaskAssignee">Assignee</label>
+              <select id="editTaskAssignee" name="assignedClerkUserId" class="table-inline-select">
+                <option value="">Unassigned</option>
+              </select>
+            </div>
+            <div class="dialog-field">
+              <label for="editTaskStatus">Status</label>
+              <select id="editTaskStatus" name="status" class="table-inline-select">
+                <option value="open">Open</option>
+                <option value="done">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="dialog-field">
+            <label for="editTaskNotes">Notes</label>
+            <textarea id="editTaskNotes" name="notes" class="table-inline-input dialog-textarea" rows="3"></textarea>
+          </div>
+
+          <section class="dialog-delete-zone is-enabled" id="taskDeleteZone" aria-label="Delete task">
+            <div class="dialog-delete-row">
+              <p id="taskDeleteHint" class="dialog-delete-note">Deleting removes this follow-up task permanently.</p>
+              <button type="button" id="taskDeleteBtn" class="btn-dialog-delete">Delete Task</button>
+            </div>
+            <div id="taskDeleteConfirmBar" class="dialog-delete-confirm hidden" role="alert">
+              <span>Permanently delete this task? This cannot be undone.</span>
+              <div class="dialog-delete-confirm-actions">
+                <button type="button" id="taskDeleteCancelBtn" class="btn-toolbar-secondary">Cancel</button>
+                <button type="button" id="taskDeleteConfirmBtn" class="btn-dialog-delete is-solid">Confirm Delete</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="dialog-footer">
+          <p id="taskEditDirtyMsg" class="dialog-dirty-bar" role="status">
+            You have unsaved changes. Discard them to close?
+          </p>
+          <div class="dialog-footer-actions">
+            <button type="button" id="taskEditDiscardBtn" class="btn-toolbar-danger js-dialog-discard"
+              aria-describedby="taskEditDirtyMsg">Discard changes</button>
+            <button type="button" class="btn-toolbar-secondary js-dialog-cancel">Cancel</button>
+            <button type="submit" id="taskEditSaveBtn" class="btn-toolbar-primary">Save Changes</button>
           </div>
         </div>
       </form>

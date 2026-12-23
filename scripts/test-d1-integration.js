@@ -41,6 +41,12 @@ import {
   setUserNotificationPrefs,
   notifyNewSubmission,
 } from "../src/email/notifications.js";
+import {
+  listTasks,
+  createTask,
+  updateTask,
+  deleteTask,
+} from "../src/db/tasks.js";
 
 /**
  * Minimal Cloudflare D1-compatible wrapper around Node's built-in DatabaseSync
@@ -49,7 +55,7 @@ import {
 function createInMemoryD1() {
   const sqlite = new DatabaseSync(":memory:");
   const migrationsDir = path.resolve(process.cwd(), "migrations");
-  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql"]) {
+  for (const file of ["0001_initial_schema.sql", "0002_indexes_and_fts.sql", "0003_notifications.sql", "0004_case_tasks.sql"]) {
     sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), "utf8"));
   }
 
@@ -430,6 +436,72 @@ async function runRepositoryTests() {
   assert.equal(delLocOrg.relationships.organisations, 1);
 
   console.log("✓ deleteOrganisation, deleteParticipant & deleteLocation relationship guards passed.");
+
+  // --- Case review dates / timed follow-up tasks (Issue #5) ---
+  const shiftUtc = (days) => {
+    const d = new Date();
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  };
+  const overdueDate = shiftUtc(-3);
+  const dueSoonDate = shiftUtc(3);
+
+  const badDateRes = await createTask(db, { caseId: 1, title: "Bad Date", dueDate: "2026-02-31" }, { id: "user_optin" });
+  assert.equal(badDateRes.status, 400);
+
+  const missingCaseRes = await createTask(db, { caseId: 99999, title: "No Case" }, { id: "user_optin" });
+  assert.equal(missingCaseRes.status, 404);
+
+  const tOverdue = await createTask(
+    db,
+    { caseId: 1, title: "Check evaluation report", dueDate: overdueDate, assignedClerkUserId: "user_optin", notes: "Look on org website" },
+    { id: "user_optin", displayName: "Opt-In Editor" }
+  );
+  assert.ok(tOverdue.task?.id);
+  assert.equal(tOverdue.task.status, "open");
+  assert.equal(tOverdue.task.dueDate, overdueDate);
+
+  const tSoon = await createTask(
+    db,
+    { caseId: 1, title: "Follow up with contributor", dueDate: dueSoonDate },
+    { id: "user_optin", displayName: "Opt-In Editor" }
+  );
+  assert.ok(tSoon.task?.id);
+
+  const tUndated = await createTask(
+    db,
+    { caseId: 1, title: "Review for publication" },
+    { id: "user_optin", displayName: "Opt-In Editor" }
+  );
+  assert.ok(tUndated.task?.id);
+
+  const taskListRes = await listTasks(db, { caseId: 1 });
+  assert.equal(taskListRes.counts.total, 3);
+  assert.equal(taskListRes.counts.open, 3);
+  assert.equal(taskListRes.counts.overdue, 1);
+  assert.equal(taskListRes.counts.dueSoon, 1);
+  assert.equal(taskListRes.list[0].id, tOverdue.task.id, "Overdue task should sort first");
+
+  const boardWithTasks = await listKanbanCases(db, { scope: "all" });
+  const case1 = boardWithTasks.cases.find((c) => c.id === 1);
+  assert.equal(case1.openTasksCount, 3);
+  assert.equal(case1.overdueTasksCount, 1);
+  assert.equal(case1.nextTaskDueDate, overdueDate);
+
+  const doneRes = await updateTask(db, { id: tOverdue.task.id, status: "done" });
+  assert.equal(doneRes.task.status, "done");
+  assert.ok(doneRes.task.completedAt, "completedAt must be set when marked done");
+
+  const reopenedRes = await updateTask(db, { id: tOverdue.task.id, status: "open" });
+  assert.equal(reopenedRes.task.status, "open");
+  assert.equal(reopenedRes.task.completedAt, null, "completedAt must clear when reopened");
+
+  const delTaskOk = await deleteTask(db, tUndated.task.id);
+  assert.equal(delTaskOk.deleted, true);
+  const delTaskMissing = await deleteTask(db, tUndated.task.id);
+  assert.equal(delTaskMissing.status, 404);
+  console.log("✓ case_tasks CRUD, validation, counts & listKanbanCases aggregation passed.");
 }
 
 const DB_NAME = "pave-casebook-db";

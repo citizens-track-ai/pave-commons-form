@@ -325,31 +325,51 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
   const resCountMap = new Map();
   const msgCountMap = new Map();
   const commentCountMap = new Map();
+  const taskSummaryMap = new Map();
 
   if (caseRows.length > 0) {
-    const [allAssignRes, leadOrgRes, partCountRes, resCountRes, msgCountRes, commentCountRes] =
-      await Promise.all([
-        db
-          .prepare(
-            `SELECT ca.case_id, u.clerk_user_id, u.email, u.display_name, u.avatar_url
-             FROM case_assignees ca
-             JOIN users u ON u.clerk_user_id = ca.clerk_user_id`
-          )
-          .all(),
-        db
-          .prepare(
-            `SELECT co.case_id, o.name
-             FROM case_organisations co
-             JOIN organisations o ON o.id = co.organisation_id
-             WHERE co.role = 'lead'
-             ORDER BY o.name COLLATE NOCASE ASC`
-          )
-          .all(),
-        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_participants GROUP BY case_id").all(),
-        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_resources GROUP BY case_id").all(),
-        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_messages GROUP BY case_id").all(),
-        db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_comments GROUP BY case_id").all(),
-      ]);
+    const [
+      allAssignRes,
+      leadOrgRes,
+      partCountRes,
+      resCountRes,
+      msgCountRes,
+      commentCountRes,
+      taskAggRes,
+    ] = await Promise.all([
+      db
+        .prepare(
+          `SELECT ca.case_id, u.clerk_user_id, u.email, u.display_name, u.avatar_url
+           FROM case_assignees ca
+           JOIN users u ON u.clerk_user_id = ca.clerk_user_id`
+        )
+        .all(),
+      db
+        .prepare(
+          `SELECT co.case_id, o.name
+           FROM case_organisations co
+           JOIN organisations o ON o.id = co.organisation_id
+           WHERE co.role = 'lead'
+           ORDER BY o.name COLLATE NOCASE ASC`
+        )
+        .all(),
+      db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_participants GROUP BY case_id").all(),
+      db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_resources GROUP BY case_id").all(),
+      db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_messages GROUP BY case_id").all(),
+      db.prepare("SELECT case_id, COUNT(*) as cnt FROM case_comments GROUP BY case_id").all(),
+      db
+        .prepare(
+          `SELECT case_id,
+                  COUNT(*) AS open_cnt,
+                  SUM(CASE WHEN due_date IS NOT NULL AND due_date < date('now') THEN 1 ELSE 0 END) AS overdue_cnt,
+                  MIN(CASE WHEN due_date IS NOT NULL THEN due_date END) AS next_due
+           FROM case_tasks
+           WHERE status = 'open'
+           GROUP BY case_id`
+        )
+        .all()
+        .catch(() => ({ results: [] })),
+    ]);
 
     for (const row of allAssignRes.results || []) {
       const cid = Number(row.case_id);
@@ -370,6 +390,13 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
     for (const row of resCountRes.results || []) resCountMap.set(Number(row.case_id), Number(row.cnt || 0));
     for (const row of msgCountRes.results || []) msgCountMap.set(Number(row.case_id), Number(row.cnt || 0));
     for (const row of commentCountRes.results || []) commentCountMap.set(Number(row.case_id), Number(row.cnt || 0));
+    for (const row of taskAggRes.results || []) {
+      taskSummaryMap.set(Number(row.case_id), {
+        openTasksCount: Number(row.open_cnt || 0),
+        overdueTasksCount: Number(row.overdue_cnt || 0),
+        nextTaskDueDate: row.next_due || null,
+      });
+    }
   }
 
   const mappedCases = caseRows.map((rec) => {
@@ -391,6 +418,9 @@ export async function listKanbanCases(db, { scope = "all", search = "" } = {}) {
       resourcesCount: resCountMap.get(cid) || 0,
       messagesCount: msgCountMap.get(cid) || 0,
       commentsCount: commentCountMap.get(cid) || 0,
+      openTasksCount: taskSummaryMap.get(cid)?.openTasksCount || 0,
+      overdueTasksCount: taskSummaryMap.get(cid)?.overdueTasksCount || 0,
+      nextTaskDueDate: taskSummaryMap.get(cid)?.nextTaskDueDate || null,
       assignedTo: assigneeMap.get(cid) || [],
       createdAt: rec.created_at || null,
       updatedAt: rec.updated_at || null,
